@@ -280,6 +280,173 @@ function placeDecal(mesh, cx, cy, rx, ry, tilt, off){
 const eyes = [-1, 1].map(s => ({ s, iris:decalMesh(M.eye, 3), pupil:decalMesh(M.pupil, 4) }));
 const tongue = ellipsoid(basic('#f08a98'), 0.06, 0.085, 0.04); tongue.visible = false; head.add(tongue);
 
+// headphones: put on while music plays. Models come from phones-data.js; each is built the first time it is chosen.
+const phones = new THREE.Group(); phones.visible = false; head.add(phones);
+const PHONES = window.MURCHYK_PHONES || [];
+const phoneModels = new Map();
+let phoneId = null;
+// geometry generators (the native engine has identical ones in geom.rs)
+function geoOf(pos, idx){ const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g; }
+function torusGeo(R, r, arc){   // in the XY plane, around the z axis (like TorusGeometry)
+  const rs = 10, ts = 48, pos = [], idx = [];
+  for (let j = 0; j <= rs; j++) for (let i = 0; i <= ts; i++) {
+    const u = i / ts * arc, v = j / rs * Math.PI * 2;
+    pos.push((R + r * Math.cos(v)) * Math.cos(u), (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v));
+  }
+  for (let j = 1; j <= rs; j++) for (let i = 1; i <= ts; i++) {
+    const a = (ts + 1) * j + i - 1, b = (ts + 1) * (j - 1) + i - 1, c = (ts + 1) * (j - 1) + i, d = (ts + 1) * j + i;
+    idx.push(a, b, d, b, c, d);
+  }
+  return geoOf(pos, idx);
+}
+function cylGeo(rTop, rBot, h, n){   // along y, with caps
+  const pos = [0, h / 2, 0, 0, -h / 2, 0], idx = [];
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; pos.push(rTop * Math.sin(a), h / 2, rTop * Math.cos(a), rBot * Math.sin(a), -h / 2, rBot * Math.cos(a)); }
+  for (let i = 0; i < n; i++) { const t0 = 2 + 2 * i, b0 = t0 + 1, t1 = 2 + 2 * ((i + 1) % n), b1 = t1 + 1; idx.push(t0, b0, t1, t1, b0, b1, 0, t0, t1, 1, b1, b0); }
+  return geoOf(pos, idx);
+}
+function discGeo(r, n){ const pos = [0, 0, 0], idx = [];
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; pos.push(Math.cos(a) * r, Math.sin(a) * r, 0); idx.push(0, 1 + i, 1 + (i + 1) % n); }
+  return geoOf(pos, idx); }
+function roundRect(a, b, r){   // outline of a rounded rectangle, half sizes a × b, corner radius r
+  const pts = [], C = [[a - r, b - r, 0], [-a + r, b - r, 1], [-a + r, -b + r, 2], [a - r, -b + r, 3]];
+  for (const [cx, cy, q] of C) for (let i = 0; i <= 8; i++) { const t = (q + i / 8) * Math.PI / 2; pts.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); }
+  return pts;
+}
+function puckGeo(w, h, r, depth, bev){   // rounded rectangle extruded along +z from 0 to depth, edges rounded by bev
+  const S = 4, rings = [];
+  for (let j = 0; j <= S; j++) { const t = j / S * Math.PI / 2; rings.push([-bev * Math.cos(t), bev * Math.sin(t)]); }
+  for (let j = 0; j <= S; j++) { const t = j / S * Math.PI / 2; rings.push([depth + bev * Math.sin(t), bev * Math.cos(t)]); }
+  const a = w / 2, b = h / 2, rr = Math.min(r, a, b), pos = [], idx = [];
+  let n = 0;
+  for (const [z, e] of rings) { const o = roundRect(a + e, b + e, rr + e); n = o.length; for (const [x, y] of o) pos.push(x, y, z); }
+  for (let k = 0; k < rings.length - 1; k++) for (let i = 0; i < n; i++) {
+    const p = k * n + i, q = k * n + (i + 1) % n; idx.push(p, q, p + n, q, q + n, p + n);
+  }
+  const back = pos.length / 3; pos.push(0, 0, rings[0][0]); const front = back + 1; pos.push(0, 0, rings[rings.length - 1][0]);
+  const last = (rings.length - 1) * n;
+  for (let i = 0; i < n; i++) { idx.push(back, (i + 1) % n, i, front, last + i, last + (i + 1) % n); }
+  return geoOf(pos, idx);
+}
+const SPH = new THREE.SphereGeometry(1, 20, 14);
+function buildPhones(c){
+  const root = new THREE.Group(); phones.add(root);
+  const mats = {}, mat = (k) => mats[k] || (mats[k] = basic(c.col[k] || '#ff00ff', { side:THREE.DoubleSide }));
+  const put = (geo, k, parent, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Mesh(geo, mat(k)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); parent.add(m); return m; };
+  const E = (k, parent, x, y, z, sx, sy, sz) => put(SPH, k, parent, x, y, z, sx, sy, sz);
+  const tube = (k, pts, r) => put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.max(24, pts.length * 8), r, 10), k, root);
+  if (c.kind === 'walkman') {
+    const pts = Array.from({ length:15 }, (_, i) => { const a = 0.12 + i / 14 * (Math.PI - 0.24), q = Math.cos(a); return V3(q * 0.96, 0.1 + Math.sin(a) * 0.76, 0.12 - 0.1 * q ** 4); });
+    put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.022, 12), 'band', root);
+    for (const s of [-1, 1]) { E('band', root, s * 0.97, 0.08, 0.02, 0.05, 0.12, 0.12); E('cushion', root, s * 0.93, 0.08, 0.04, 0.1, 0.22, 0.22).rotation.y = s * 0.3; }
+    return root;
+  }
+  const R = c.r, OV = c.oval || 1, W = 2 * R, Hh = 2 * R * OV, corner = c.rect ? R * 0.45 : R, ct = c.cushT || 0.07, depth = c.depth || 0.1;
+  const tops = [];
+  for (const s of [-1, 1]) {
+    // the cup sits on the head: contact point on the head ellipsoid, local +z = surface normal, pressed in a little
+    const swung = c.dj && s === 1, yc = swung ? 0.42 : (c.yc ?? 0.04), zc = swung ? -0.42 : (c.zc ?? 0.2);
+    const xc = s * HA[0] * Math.sqrt(Math.max(0.02, 1 - (yc / HA[1]) ** 2 - (zc / HA[2]) ** 2));
+    const n = V3(xc / HA[0] ** 2, yc / HA[1] ** 2, zc / HA[2] ** 2).normalize();
+    const g = new THREE.Group(); root.add(g);
+    g.quaternion.setFromUnitVectors(V3(0, 0, 1), n);
+    g.position.set(xc, yc, zc).addScaledVector(n, -(c.sink ?? 0.035));
+    g.updateMatrix();
+    if (c.fluffy) {
+      for (let i = 0; i < 46; i++) { const a = i * 2.39996, rr = Math.sqrt(i / 46) * R * 1.05;
+        E('cup', g, Math.cos(a) * rr, Math.sin(a) * rr * OV, 0.12 + (1 - rr / R) * 0.12, 0.09, 0.09, 0.08); }
+      E('cup2', g, 0, 0, 0.1, R * 1.02, R * OV * 1.02, 0.14);
+    } else {
+      put(torusGeo(R * 0.8, ct, Math.PI * 2), 'cushion', g, 0, 0, ct * 0.7, 1, OV, 1);
+      put(discGeo(R * 0.8, 32), 'fabric', g, 0, 0, ct * 0.3, 1, OV, 1);
+      const z0 = ct * 1.3, zf = z0 + depth + 0.035, zl = zf + 0.035;
+      put(puckGeo(W * 0.9, Hh * 0.9, corner * 0.9, depth, 0.035), 'shell', g, 0, 0, z0);
+      if (!c.rect) put(torusGeo(R * 0.93, 0.02, Math.PI * 2), 'ring', g, 0, 0, zf - 0.01, 1, OV, 1);
+      put(puckGeo(W * 0.66, Hh * 0.66, corner * 0.66, 0.02, 0.012), 'cap', g, 0, 0, zf);
+      if (c.led) put(torusGeo(R * 0.72, 0.016, Math.PI * 2), 'led', g, 0, 0, zl - 0.005, 1, OV, 1);
+      if (c.logo === 'paw') { E('logo', g, 0, -0.03, zl, 0.055, 0.045, 0.012);
+        for (const [x, y] of [[-0.07, 0.035], [-0.025, 0.07], [0.025, 0.07], [0.07, 0.035]]) E('logo', g, x, y, zl, 0.022, 0.026, 0.012); }
+      if (c.logo === 'ring') { put(torusGeo(0.07, 0.014, Math.PI * 2), 'logo', g, 0, 0, zl); E('logo', g, 0, 0, zl - 0.004, 0.025, 0.025, 0.01); }
+      if (c.logo === 'grille') for (let i = -9; i <= 9; i++) for (let j = -12; j <= 12; j++) {
+        const x = i * 0.055, y = j * 0.055;
+        if ((x / (R * 0.6)) ** 2 + (y / (R * 0.6 * OV)) ** 2 < 1) E('logo', g, x, y, zl - 0.004, 0.015, 0.015, 0.008); }
+      if (c.crown) put(cylGeo(0.045, 0.045, 0.06, 20), 'ring', g, R * 0.55, Hh * 0.48, z0 + depth * 0.6);
+      if (c.buttons) for (const x of [-0.08, 0, 0.08]) put(new THREE.BoxGeometry(0.045, 0.03, 0.04), 'led', g, x, -Hh * 0.47, z0 + depth * 0.6);
+    }
+    // fork and slider; the band starts at the top of the slider
+    const zm = c.fluffy ? 0.1 : ct * 1.3 + depth * 0.5;
+    let top;
+    if (c.yoke) {
+      const yr = R * 1.1, y0 = yr * OV, len = c.slider ?? 0.06;
+      put(torusGeo(yr, 0.024, Math.PI), 'metal', g, 0, 0, zm, 1, OV, 1);
+      for (const sx of [-1, 1]) put(cylGeo(0.035, 0.035, 0.05, 14), 'screw', g, sx * yr, 0, zm).rotation.z = Math.PI / 2;
+      put(cylGeo(0.022, 0.022, len, 10), 'metal', g, 0, y0 + len / 2, zm);
+      for (let i = 1; i < 4; i++) put(torusGeo(0.026, 0.008, Math.PI * 2), 'screw', g, 0, y0 + len * i / 4, zm).rotation.x = Math.PI / 2;
+      top = V3(0, y0 + len, zm);
+    } else top = V3(0, Hh * 0.46, zm);
+    tops.push(top.applyMatrix4(g.matrix));
+    // cable: down from the cup, then into the body behind the chest, so its end stays hidden however the head turns
+    if (c.cable && s === -1) {
+      const b = V3(0, -Hh * 0.5, zm).applyMatrix4(g.matrix);
+      const path = new THREE.CatmullRomCurve3([b, V3(b.x - 0.02, b.y - 0.22, b.z - 0.05), V3(b.x + 0.05, b.y - 0.5, b.z - 0.25),
+        V3(b.x * 0.6, b.y - 0.85, b.z - 0.5), V3(b.x * 0.15, b.y - 1.25, -0.55)]);
+      if (c.coil) {
+        const U0 = 0.12, pts = [], t = V3(0, 0, 0), nx = V3(0, 0, 0), ny = V3(0, 0, 0), up = V3(0, 1, 0);
+        for (let i = 0; i <= 200; i++) {
+          const u = U0 + i / 200 * (1 - U0), p = path.getPoint(u); path.getTangent(u, t);
+          nx.crossVectors(t, up).normalize(); ny.crossVectors(nx, t).normalize();
+          const a = i / 200 * Math.PI * 2 * 16, rr = 0.035 * Math.min(1, i / 8);
+          pts.push(p.addScaledVector(nx, Math.cos(a) * rr).addScaledVector(ny, Math.sin(a) * rr));
+        }
+        tube('cable', Array.from({ length:7 }, (_, i) => path.getPoint(i / 6 * U0)), 0.016);
+        tube('cable', pts, 0.011);
+      } else put(new THREE.TubeGeometry(path, 48, 0.022, 10), 'cable', root);
+      put(cylGeo(0.035, 0.035, 0.08, 12), 'shell', root, b.x + 0.01, b.y - 0.05, b.z + 0.03);
+    }
+    if (c.mic && s === 1) {
+      const b = V3(R * 0.5, -Hh * 0.2, zm).applyMatrix4(g.matrix);
+      tube('mic', [b, V3(b.x - 0.1, b.y - 0.15, b.z + 0.25), V3(b.x - 0.4, b.y - 0.25, b.z + 0.48), V3(0.25, -0.3, 0.7)], 0.025);
+      E('micTip', root, 0.23, -0.3, 0.71, 0.07, 0.06, 0.06);
+    }
+  }
+  // headband: follows the skull in the plane z = zb, just its own thickness above it, down to the cup tops
+  const [L, Rt] = tops, zb = c.zb ?? -0.27, bandR = c.bandR || 0.04;
+  const k = Math.sqrt(1 - (zb / HA[2]) ** 2), ax = HA[0] * k, by = HA[1] * k;
+  const arc = (lift, a0, n) => {
+    const off = (c.pad ? c.pad * 1.6 : 0) + bandR + 0.012 + lift;
+    const aE = Math.asin(Math.min(0.98, Math.max(0.2, (Math.min(L.y, Rt.y) + 0.06) / (by + off))));
+    const pts = a0 ? [] : [L.clone()];
+    for (let i = 0; i <= n; i++) { const a = Math.PI - aE - i / n * (Math.PI - 2 * aE);
+      if (!a0 || (a >= a0 && a <= Math.PI - a0)) pts.push(V3(Math.cos(a) * (ax + off), Math.sin(a) * (by + off), zb)); }
+    if (!a0) pts.push(Rt.clone());
+    return pts;
+  };
+  if (c.band === 'double') {
+    for (const dz of [-0.04, 0.04]) tube('band', arc(0, 0, 24).map(p => p.setZ(p.z + dz)), bandR * 0.6);
+    for (const p of arc(0, 0.5, 6)) put(cylGeo(bandR * 0.5, bandR * 0.5, 0.1, 8), 'accent', root, p.x, p.y, p.z).rotation.x = Math.PI / 2;
+  } else if (c.band === 'knit') arc(0, 0, 40).forEach((p, i) => E(i % 2 ? 'band' : 'band2', root, p.x, p.y, p.z, 0.05, 0.05, 0.05));
+  else tube('band', arc(0, 0, 24), bandR);
+  if (c.pad) {
+    const lift = -(bandR + c.pad * 0.6);
+    tube('pad', arc(lift, 0.55, 24), c.pad);
+    tube('seam', arc(lift, 0.6, 24).map(p => p.setZ(p.z + c.pad * 0.95)), 0.008);
+  }
+  if (c.catEars) { const A = arc(0, 0, 24);
+    for (const s of [-1, 1]) { const p = A[s < 0 ? 9 : A.length - 10];
+      put(cylGeo(0, 0.11, 0.2, 20), 'band', root, p.x, p.y + 0.08, p.z, 1, 1, 0.5).rotation.z = -s * 0.35;
+      put(cylGeo(0, 0.06, 0.12, 20), 'logo', root, p.x - s * 0.005, p.y + 0.07, p.z + 0.04, 1, 1, 0.4).rotation.z = -s * 0.35; } }
+  return root;
+}
+function setPhones(id){
+  const c = PHONES.find(p => p.id === id) || PHONES[0];
+  if (!c) return;
+  if (!phoneModels.has(c.id)) phoneModels.set(c.id, buildPhones(c));
+  phoneId = c.id;
+  phoneModels.forEach((g, k) => { g.visible = k === phoneId; });
+}
+setPhones(PHONES[0] && PHONES[0].id);
+
 // whiskers
 [-1, 1].forEach(s => { for (let i = 0; i < 3; i++) {
   const piv = new THREE.Group(); head.add(piv);
@@ -478,6 +645,7 @@ function applyCoat(){
 
 /* ---------- State ---------- */
 const STRIKE_UP = 30, STRIKE_DOWN = 46, STRIKE = STRIKE_UP + STRIKE_DOWN;   // ms: raise paw / strike
+const LOUD = 0.5, BEAT_MS = 556;   // music: level from which it counts as loud; sway tempo (108 bpm)
 const SLEEP_MS = opts.sleepMs || 25000;
 const now0 = performance.now();
 const st = {
@@ -486,6 +654,7 @@ const st = {
   blinkAt:now0 + 2500, blinkUntil:0, gazeX:0, gazeY:0, pointer:null, pointerAt:-1e9, phase:0,
   mouseDown:false, wigX:0, wigZ:0, lastWheel:-1e9, wheelAt:-1e9, wheelDir:1, pet:false, petUntil:0,
   tailDown:0, pupil:1, thump:0, chips:[], earAt:-1e9, act:null, actUntil:0, nextAct:now0 + 6000,
+  music:false, musicLevel:0, hp:0, dance:0, swayPh:0,
 };
 const isSleeping = (t) => st.sleepAt && t > st.sleepAt;
 function wake(t){
@@ -601,6 +770,8 @@ function frame(){
   const dtRaw = Math.min(1, (t - st.last) / 1000), dt = Math.min(0.12, dtRaw); st.last = t;
   const ease = (k) => 1 - Math.exp(-dt * k);
 
+  const loud = st.music && st.musicLevel >= LOUD;
+  if (loud && !st.sleepAt) st.lastInput = t;        // loud music keeps the cat awake (it does not wake it up)
   if (!st.sleepAt && t - st.lastInput > SLEEP_MS) st.sleepAt = t;
   const sleeping = isSleeping(t);
   const typing = t - st.lastKey < 900;              // still typing: keep the paws raised
@@ -611,6 +782,18 @@ function frame(){
   const mouseActive = t - st.lastMouse < 1600 && !sleeping && !forced;
   const leanToMouse = t - st.lastMouse < 2200 && st.lastMouse > st.lastKey && !sleeping && !forced;
   const petting = st.pet || t < st.petUntil;
+
+  // music: headphones while it plays; when it is loud and nobody is typing, the cat sways to it
+  const dancing = loud && !recentTyping && !sleeping && !petting && !leanToMouse && !forced && st.down.size === 0;
+  st.hp += ((st.music ? 1 : 0) - st.hp) * ease(4);
+  st.dance += ((dancing ? 1 : 0) - st.dance) * ease(2.5);
+  if (st.music || st.dance > 0.001) { st.swayPh += dt * Math.PI * 1000 / BEAT_MS; if (st.swayPh > Math.PI * 2) st.swayPh -= Math.PI * 2; }
+  const groove = st.dance * (0.75 + 0.5 * clamp((st.musicLevel - LOUD) / (1 - LOUD), 0, 1));
+  const swing = Math.sin(st.swayPh), sway = swing * groove, bob = Math.abs(swing) ** 3 * groove;
+  { const e = smooth(0, 1, st.hp);
+    phones.visible = st.hp > 0.02;
+    phones.position.set(0, (1 - e) * 0.9, (1 - e) * -0.1);
+    phones.scale.setScalar(lerp(1.12, 1, e)); }
 
   // the mouse moves
   st.wigX *= Math.exp(-dt * 5); st.wigZ *= Math.exp(-dt * 5);
@@ -640,18 +823,19 @@ function frame(){
   st.mouseLean += ((leanToMouse ? 1 : 0) - st.mouseLean) * ease(6);
   const pawShift = (paws.L.pos.z > 0.86 ? paws.L.pos.x - REST.L.x : 0) + (paws.R.pos.z > 0.86 ? paws.R.pos.x - REST.R.x : 0);
   st.sx += (clamp(pawShift * 0.13, -0.2, 0.2) - st.mouseLean * 0.24 - st.sx) * ease(9);
-  const sx = st.sx + st.thump * 0.012 * (st.lastSide === 'L' ? -1 : 1), fwd = st.fwd;
+  const sx = st.sx + st.thump * 0.012 * (st.lastSide === 'L' ? -1 : 1) + sway * 0.07, fwd = st.fwd;
   shear.matrix.set(1, sx, 0, 0, 0, 1 - fwd * fwd * 0.35, 0, 0, 0, fwd, 1, 0, 0, 0, 0, 1);
-  bodyGroup.scale.set(P.bodyW * (1 + breathe * 0.012), P.bodyH * (1 + breathe * 0.012 - st.thump * 0.012), 1 + breathe * 0.02);
+  bodyGroup.scale.set(P.bodyW * (1 + breathe * 0.012), P.bodyH * (1 + breathe * 0.012 - st.thump * 0.012 - bob * 0.015), 1 + breathe * 0.02);
 
   // tail
   st.tailDown += ((sleeping ? 1 : 0) - st.tailDown) * ease(2.6);
   shapeTail(st.tailDown < 0.003 ? 0 : st.tailDown > 0.997 ? 1 : st.tailDown);
-  tail.rotation.z = Math.sin(t / 900) * 0.05 * (1 - st.tailDown) + (recentKey ? Math.sin(t / 160) * 0.02 : 0);
+  tail.rotation.z = Math.sin(t / 900) * 0.05 * (1 - st.tailDown) + (recentKey ? Math.sin(t / 160) * 0.02 : 0)
+    + swing * 0.05 * st.hp * (1 - st.tailDown) + sway * 0.06;   // taps the tail to the music
 
   // head: where it looks
   // random actions when nothing is happening: glance aside, tilt the head, twitch an ear, stare
-  const calm = !recentTyping && !sleeping && !petting && !leanToMouse;
+  const calm = !recentTyping && !sleeping && !petting && !leanToMouse && !dancing;
   if (calm && t > st.nextAct) {
     const ACTS = ['lookL', 'lookR', 'tilt', 'ear', 'ear', 'lick', 'lick', 'stare', 'stare'];
     st.act = ACTS[Math.floor(Math.random() * ACTS.length)];
@@ -669,7 +853,7 @@ function frame(){
   const limit = (x, y, m) => { const d = Math.hypot(x, y); if (d <= m) return [x, y]; const k = (m + (1 - m) * (1 - Math.exp(-(d - m) / 4))) / d; return [x * k, y * k]; };
   const follow = leanToMouse && p;                       // reaching for the mouse: follows the cursor
   const [gx, gy] = follow ? limit((p.x - _hs.x) * 2.2, (p.y + _hs.y) * 2.2, 0.8) : p ? limit(p.x * 1.2, p.y * 1.3, 0.8) : [0, 0];
-  const idleStare = !sleeping && !recentTyping && !petting && !leanToMouse && (st.act === 'stare' || (!st.act && t - Math.max(st.lastMouse, st.lastKey) > 9000));
+  const idleStare = !sleeping && !recentTyping && !petting && !leanToMouse && !dancing && (st.act === 'stare' || (!st.act && t - Math.max(st.lastMouse, st.lastKey) > 9000));
   const turn = sleeping || idleStare ? 0
     : follow ? gx * 0.4
     : leanToMouse ? -0.36
@@ -685,17 +869,17 @@ function frame(){
   st.nod += (nod - st.nod) * ease(6);
   st.tilt += (tilt - st.tilt) * ease(5);
   const earWiggle = t - st.earAt < 420 ? Math.sin((t - st.earAt) / 420 * Math.PI * 2) * 0.28 : 0;
-  ears[0].rotation.z = 0.24 + earWiggle; ears[1].rotation.z = -0.24 - earWiggle * 0.5;
+  ears[0].rotation.z = 0.24 + earWiggle + bob * 0.08; ears[1].rotation.z = -0.24 - earWiggle * 0.5 - bob * 0.08;
 
-  head.rotation.set(st.nod + st.thump * 0.05, st.turn, st.tilt);
-  const hy = 2.3 * P.bodyH + P.headY + breathe * 0.018 - (sleeping ? 0.14 : 0) - st.thump * 0.02;
+  head.rotation.set(st.nod + st.thump * 0.05 + bob * 0.12, st.turn + sway * 0.1, st.tilt - sway * 0.16);
+  const hy = 2.3 * P.bodyH + P.headY + breathe * 0.018 - (sleeping ? 0.14 : 0) - st.thump * 0.02 - bob * 0.025;
   headAnchor.matrix.set(1, -sx, 0, sx * hy, 0, 1, 0, 0, 0, -fwd, 1, fwd * hy, 0, 0, 0, 1);
   head.position.set(0, hy, 0.1 - fwd * 0.5);
 
   // eyes, blinking, pupils
   if (dtRaw > 0.4) st.blinkAt = t + rand(1500, 3000);
   if (t > st.blinkAt) { st.blinkUntil = t + 130; st.blinkAt = t + rand(2600, 5600); }
-  const shut = sleeping || petting || lick || t < st.blinkUntil ? 1 : 0;
+  const shut = sleeping || petting || lick || t < st.blinkUntil ? 1 : 0.3 * st.dance;   // dancing: eyes half closed
   st.lid += (shut - st.lid) * (1 - Math.exp(-dtRaw * (shut > st.lid ? 34 : 16)));
   const gazeX = idleStare ? 0 : follow ? gx : leanToMouse ? -0.8 : recentKey ? (st.lastSide === 'L' ? -0.5 : 0.5) : p ? gx : 0;
   const gazeY = idleStare ? 0 : follow ? gy : recentKey || leanToMouse ? 1 : p ? gy : 0;
@@ -752,6 +936,7 @@ function frame(){
         pw.mode = typing ? 'up' : 'rest';
         let target = REST[side];
         if (typing) { target = _m.copy(UP[side]); target.z += fwd * 0.6; }
+        else if (st.dance > 0.01) { target = _m.copy(REST[side]); target.y += Math.max(0, swing * (side === 'L' ? 1 : -1)) * 0.07 * groove; }   // taps its paws
         pw.pos.lerp(target, ease(typing ? 20 : 9));
         if (typing) pw.pos.y += Math.sin(t / 240 + (side === 'L' ? 0 : 1.8)) * 0.004;
       }
@@ -797,7 +982,7 @@ function frame(){
     c.el.style.opacity = String(Math.min(1, (t - c.born) / 80) * (1 - f));
     return true;
   });
-  const busy = recentTyping || t - st.lastMouse < 2200 || t - st.lastInput < 1500 || petting || forced
+  const busy = recentTyping || t - st.lastMouse < 2200 || t - st.lastInput < 1500 || petting || forced || st.dance > 0.01 || (st.hp > 0.002 && st.hp < 0.998)
     || st.down.size > 0 || st.chips.length > 0;
   const fps = busy ? 0 : sleeping ? FPS_SLEEP : FPS_IDLE;
   schedule(fps ? 1000 / fps - (performance.now() - t) : 0);
@@ -848,6 +1033,11 @@ return {
   act(name){ const t = performance.now(); wake(t); st.act = name; st.actForced = true; st.actAt = t; st.actUntil = t + ({ ear:420, lick:3200, stare:4200 }[name] || 1700); st.nextAct = t + rand(6000, 14000); st.lastKey = Math.min(st.lastKey, t - 3100); if (name === 'ear') st.earAt = t; kick(); },
   sleep(){ releaseAll(); st.sleepAt = performance.now() + 300; st.lastKey = st.lastMouse = -1e9; kick(); },
   wake(){ wake(performance.now()); kick(); },
+  // headphone model: an id from phones-data.js
+  setPhones(id){ setPhones(id); kick(); },
+  phones: PHONES,
+  // music: on = something is playing (headphones), level = loudness 0…1 (from 0.5 the cat sways to it)
+  music(on, level){ st.music = !!on; st.musicLevel = clamp(+level || 0, 0, 1); kick(); },
   // pause/resume rendering (window hidden)
   setPaused,
   isSleeping: () => isSleeping(performance.now()),

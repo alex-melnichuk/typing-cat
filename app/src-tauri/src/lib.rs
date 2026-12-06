@@ -10,6 +10,7 @@ mod i18n;
 mod input;
 #[cfg(target_os = "linux")]
 mod layout;
+mod music;
 #[cfg(target_os = "linux")]
 mod shell_helper;
 mod settings;
@@ -70,6 +71,13 @@ fn reset_position(app: AppHandle) {
 #[tauri::command]
 fn cat_action(action: String) {
     catproc::send(&json!({ "t": "action", "name": action }));
+}
+
+/// Apps that play sound (for the "react to these apps" list in the settings).
+#[tauri::command]
+async fn audio_apps() -> serde_json::Value {
+    let apps = tauri::async_runtime::spawn_blocking(music::audio_apps).await.unwrap_or_default();
+    json!({ "supported": music::apps_supported(), "apps": apps })
 }
 
 /// Diagnostics (only with MURCHYK_DEBUG): prints messages from the cat window to the console.
@@ -209,6 +217,8 @@ fn send_full_state(app: &AppHandle) {
     let hide = !s.visible || state.hidden_by_fullscreen.load(Ordering::Relaxed);
     state.shown.store(!hide, Ordering::Relaxed);
     catproc::send(&json!({ "t": "visible", "on": !hide }));
+    let (on, level) = *music::LAST.lock().unwrap();
+    catproc::send(&json!({ "t": "music", "on": on, "level": level }));
 }
 
 /// Handles a message from the cat process (called on a background thread).
@@ -466,6 +476,34 @@ fn start_cursor_watch(app: AppHandle) {
     });
 }
 
+/// Music: headphones while something plays, swaying when it is loud. Only while the cat is shown.
+fn start_music_watch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut det = music::Detector::new();
+        let mut sent: Option<(bool, f32)> = None;
+        loop {
+            let s = current(&app);
+            let active = s.music && app.state::<AppState>().shown.load(Ordering::Relaxed);
+            let mode = if s.music_mode == "apps" { music::Mode::Apps(s.music_apps.clone()) } else { music::Mode::Global };
+            let now = if active {
+                det.sample(&mode)
+            } else {
+                det.reset();
+                (false, 0.0)
+            };
+            if sent.map_or(true, |(on, lv)| on != now.0 || (lv - now.1).abs() > 0.02) {
+                if std::env::var_os("MURCHYK_DEBUG").is_some() {
+                    eprintln!("music: playing={} level={} active={active} shown={}", now.0, now.1, app.state::<AppState>().shown.load(Ordering::Relaxed));
+                }
+                *music::LAST.lock().unwrap() = now;
+                catproc::send(&json!({ "t": "music", "on": now.0, "level": now.1 }));
+                sent = Some(now);
+            }
+            std::thread::sleep(if active { music::Detector::INTERVAL } else { Duration::from_secs(1) });
+        }
+    });
+}
+
 /// Hides the cat while a fullscreen app is active; saves the position.
 fn start_housekeeping(app: AppHandle) {
     std::thread::spawn(move || {
@@ -565,7 +603,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .invoke_handler(tauri::generate_handler![
-            get_settings, set_settings, open_settings, reset_position, cat_action, input_backend, grant_input_access, debug_log, shell_helper_status, install_shell_helper, quit_app
+            get_settings, set_settings, open_settings, reset_position, cat_action, audio_apps, input_backend, grant_input_access, debug_log, shell_helper_status, install_shell_helper, quit_app
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -595,6 +633,7 @@ pub fn run() {
             input::start(handle.clone());
             start_cursor_watch(handle.clone());
             start_housekeeping(handle.clone());
+            start_music_watch(handle.clone());
             if std::env::var_os("MURCHYK_DEBUG").is_some() {
                 let h = handle.clone();
                 std::thread::spawn(move || loop {

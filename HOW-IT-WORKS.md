@@ -26,6 +26,7 @@ app/
   tools/compare/                pixel comparison of the native cat vs. cat-engine.js
   ui/                           web assets embedded into the app (frontendDist)
     cat-engine.js               website cat engine: three.js scene, animation, coats, API
+    phones-data.js              headphone models (strict JSON array), shared by both engines
     cat.html                    legacy: old WebView cat window, no longer loaded by the app
     settings.html               settings window
     i18n.js                     settings UI translations and coat names: uk, ru, en, pl, de
@@ -47,10 +48,12 @@ app/
       scene.rs                  minimal three.js-style scene graph (nodes, meshes)
       gl.rs                     drawing: 4x MSAA, outline as a separate pass
       overlay.rs                overlays: key letters, "Z Z Z", hearts
+      phones.rs                 headphones: builds a model from ui/phones-data.js (port of buildPhones)
     src/settings.rs             settings: fields, limits, JSON persistence
     src/input.rs                global keyboard and mouse (evdev / rdev / CGEventTap)
     src/layout.rs               Linux: character for a key in the current layout (XKB, GNOME)
     src/fullscreen.rs           is the foreground app fullscreen (Windows, X11)
+    src/music.rs                is music playing and how loud (MPRIS + pactl / peak meter / CoreAudio)
     src/shell_helper.rs         GNOME extension client and installer
     src/i18n.rs                 tray menu labels: uk, ru, en, pl, de
     gnome-extension/            GNOME Shell extension (cursor and fullscreen detection on Wayland)
@@ -124,6 +127,7 @@ An optional outline around the whole silhouette: cat, keyboard and mouse.
 - **Mouse.** While the mouse moves, the left paw rests on the mouse and moves it. The body shifts toward the mouse, and the head turns to follow the cursor relative to its own position on screen, without tilting over. Scrolling makes the paw "roll" the wheel.
 - **Idle.** Every 6–14 s the cat does something random: looks left or right, tilts its head, twitches an ear, **licks its paw** (right paw at the mouth, eyes closed, head bobbing, tongue visible), or stares. It also blinks, breathes and sways its tail.
 - **Petting** (hold the mouse button on the head): eyes closed, head bobbing, hearts.
+- **Music.** While something plays, the cat wears headphones: one of 11 models from `phones-data.js` (studio, retro wood, gamer RGB with a mic, kids with cat ears, aviator headset, Hi-Fi open-back, premium white, 70s foam, DJ, winter earmuffs, Walkman), chosen in the settings. A model is built from parts: cushion ring with fabric, beveled shell, trim ring, cap and logo, fork with screws and slider, headband with a pad and seam, cable (it runs down behind the cat) or mic. Each cup sits on the head ellipsoid with its cushion pressed in; the band follows the skull behind the ears. The headphones drop onto the head when music starts. When it is loud (level ≥ 0.5) and nobody is typing, using the mouse or petting it, the cat sways at its own tempo (108 bpm, not synced to the beat): body and head lean side to side, the head bobs, it taps its paws, its tail sways and its eyes are half closed. Loud music keeps the cat awake but does not wake it up. No random idle actions while it dances.
 - **Sleep** (after 5 minutes of inactivity in the app, 25 s on the website): head drops, eyes close, tail lies down, "Z Z Z".
 - **Frame rate.** Full rate while something is animating, 30 fps when idle, 10 fps while asleep.
 
@@ -136,6 +140,8 @@ An optional outline around the whole silhouette: cat, keyboard and mouse.
 | `mouseMoved(dx, dy)`, `mouseButton(down)`, `wheel(dir)` | Mouse input. |
 | `hitTest(e)`, `pressAt(e)`, `releaseVirtual()` | Clicks on the head or on a drawn key. |
 | `pet(on)`, `sleep()`, `wake()`, `act(name)` | Pet, put to sleep, wake up, start an action (`lick`, `stare`, ...). |
+| `setPhones(id)` | Headphone model, an id from `phones-data.js`; `phones` lists the models. |
+| `music(on, level)` | Music is playing (headphones); `level` 0…1 is the loudness, from 0.5 the cat sways. |
 | `setCoat(id \| object)`, `setOutline({on, color, width})` | Appearance. |
 
 An action started with `act` is not interrupted by mouse movement, only by typing, sleep or petting. Otherwise the "Let it groom" button in the settings could never be clicked: moving the mouse to the button would cancel the action immediately.
@@ -171,6 +177,7 @@ settings.html ◄──"settings" event──┘     ▲                        
 - `cat_action`: an action for the cat (`sleep`, `lick`, ...).
 - `input_backend`, `grant_input_access`: which input backend is active, and granting input access (Linux).
 - `shell_helper_status`, `install_shell_helper`: the GNOME extension.
+- `audio_apps`: apps that play sound, for the "chosen apps" music mode.
 - `debug_log`: print a message to the console (only with `MURCHYK_DEBUG`).
 - `quit_app`: quit.
 
@@ -187,6 +194,7 @@ settings.html ◄──"settings" event──┘     ▲                        
 | `input` | a global key, mouse button or wheel event |
 | `action` | `sleep`, `lick`, ... |
 | `backend` | name of the input backend (affects hover detection) |
+| `music` | `on` (something is playing) and `level` (loudness 0…1) |
 
 **Cat process → main process:**
 
@@ -272,6 +280,25 @@ Every 0.8 s, if "Don't cover full-screen apps" is enabled:
 
 While such an app is in the foreground, the cat is hidden.
 
+### 3.7.1 Music (`music.rs`)
+
+While the cat is shown and the "Headphones while music plays" setting is on, the main process checks what is playing and sends `music` to the cat process when the state changes. **No sound is recorded or analysed**: on GNOME any audio capture, even of the output monitor, shows the microphone indicator, and Murchyk does not need the audio itself.
+
+| Platform | "Playing" | Loudness |
+|---|---|---|
+| Linux (every 1 s) | MPRIS players on the session bus (`PlaybackStatus == Playing`), plus PulseAudio/PipeWire playback streams (`pactl -f json list sink-inputs`) that are not corked, muted or notification sounds. A stream of an app that has an MPRIS player (matched by PID or binary name) is judged by MPRIS only, because a paused browser tab can keep its stream open. | output device volume × stream volume × MPRIS player volume |
+| Windows (every 250 ms) | the default output device's peak meter (`IAudioMeterInformation`, a level meter, not a capture) is above silence | system volume (`IAudioEndpointVolume`), 0 if muted |
+| macOS (every 1 s) | CoreAudio `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device | system volume |
+
+**Two modes** (setting `musicMode`):
+
+- **Any sound** (`global`): everything above; the cat sways from loudness 0.5.
+- **Chosen apps** (`apps`, Linux only; elsewhere it works like `global`): only the apps ticked in the settings count, at any volume, and the level sent to the cat is 1.0, so it always sways. An app is identified by its process name in lower case: for an MPRIS player the `comm` of the bus name owner, for a stream `application.process.binary`, or the name in brackets of "PipeWire ALSA [AIMP]". The settings window lists the apps that have a player or a stream right now (Tauri command `audio_apps`, refreshed every 3 s) plus the ones already chosen.
+
+Sound has to last 1.2 s before the headphones go on (so a notification beep does not count) and be gone for 4 s before they come off (pauses between tracks). Loudness is on the volume-slider scale; from 0.5 the cat counts it as loud. `cargo test --lib live_music -- --ignored --nocapture` prints what the detector sees right now.
+
+The website cannot see system audio; its "Play music" button plays a small synthesized groove at the cat's tempo and calls `cat.music(true, 0.8)`.
+
 ### 3.8 GNOME extension (`gnome-extension/`)
 
 A small GNOME Shell extension (GNOME 45–50). It registers `ua.murchyk.Pointer` on the session bus with two methods: `Get() → (x, y)` and `Fullscreen() → b`. It exposes nothing else.
@@ -296,6 +323,10 @@ The install button in the settings copies it to `~/.local/share/gnome-shell/exte
 | `clickThrough` | click through the cat |
 | `layer` | `top` / `desktop` |
 | `avoidFullscreen`, `autostart`, `visible` | true / false |
+| `music` | headphones and swaying to music (default true) |
+| `musicMode` | `global` (any sound; sways from 50 % loudness) / `apps` (only `musicApps`, at any volume) |
+| `musicApps` | apps for the `apps` mode: process names in lower case (`aimp`, `firefox`, `chrome`, ...) |
+| `phones` | headphone model: `studio`, `wood`, `gamer`, `kids`, `aviator`, `hifi`, `premium`, `vintage`, `dj`, `winter`, `walkman` |
 | `language` | `uk` / `ru` / `en` / `pl` / `de` |
 | `outline`, `outlineColor`, `outlineWidth` | outline (0.5–4 px) |
 | `x`, `y` | window position (physical pixels) |
@@ -358,7 +389,7 @@ app/tools/compare/run.sh                 # all scenarios
 app/tools/compare/run.sh typing sleep    # selected scenarios
 ```
 
-Scenarios: `idle coats typing mouse sleep pet outline lick look`. Results go to `/tmp/murchyk-compare` (override with `OUT=...`); `diff/` shows website, native and difference side by side.
+Scenarios: `idle coats typing mouse sleep pet outline lick look music phones`. Results go to `/tmp/murchyk-compare` (override with `OUT=...`); `diff/` shows website, native and difference side by side.
 
 ### Environment variables
 

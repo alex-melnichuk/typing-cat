@@ -8,6 +8,7 @@ mod engine;
 mod geom;
 mod gl;
 mod overlay;
+mod phones;
 mod scene;
 
 use engine::Cat;
@@ -69,6 +70,7 @@ struct Look {
     outline: bool,
     outline_color: String,
     outline_width: f32,
+    phones: String,
 }
 
 impl Look {
@@ -88,6 +90,7 @@ impl Look {
             outline: s.get("outline").and_then(|v| v.as_bool()).unwrap_or(false),
             outline_color: st("outlineColor", "#22231f"),
             outline_width: f("outlineWidth", 1.5) as f32,
+            phones: st("phones", "studio"),
         }
     }
 }
@@ -222,6 +225,9 @@ impl App {
             };
             self.cat.set_coat(c);
         }
+        if changed(&|o| o.phones != l.phones) {
+            self.cat.set_phones(&l.phones);
+        }
         self.cat.outline_on = l.outline;
         self.cat.outline_color = scene::hex(&l.outline_color);
         self.cat.outline_width = l.outline_width.clamp(0.5, 6.0);
@@ -331,6 +337,13 @@ impl App {
                     "sleep" => self.cat.sleep(t),
                     a => self.cat.act(a, t),
                 }
+                self.kick();
+            }
+            "music" => {
+                if std::env::var_os("MURCHYK_DEBUG").is_some() {
+                    eprintln!("cat: music {m}");
+                }
+                self.cat.music(m["on"].as_bool().unwrap_or(false), m["level"].as_f64().unwrap_or(0.0) as f32);
                 self.kick();
             }
             "backend" => {
@@ -749,6 +762,8 @@ impl ApplicationHandler for Snap {
                     "act" => cat.act(a(1).as_str().unwrap_or(""), t),
                     "sleep" => cat.sleep(t),
                     "wake" => cat.wake(t),
+                    "setPhones" => cat.set_phones(a(1).as_str().unwrap_or("")),
+                    "music" => cat.music(a(1).as_bool().unwrap_or(false), a(2).as_f64().unwrap_or(0.0) as f32),
                     "setCoat" => {
                         let id = a(1).as_str().unwrap_or("tuxedo").to_string();
                         cat.set_coat(coats::coats().into_iter().find(|c| c.id == id).unwrap());
