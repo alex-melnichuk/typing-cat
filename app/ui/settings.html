@@ -82,8 +82,13 @@
     <label class="check"><input type="checkbox" id="avoidFullscreen"><span data-t="avoidFullscreen"></span></label>
     <label class="check"><input type="checkbox" id="autostart"><span data-t="autostart"></span></label>
     <label class="check"><input type="checkbox" id="music"><span data-t="music"></span></label>
-    <p class="hint" data-t="musicHint"></p>
-    <label class="row"><span data-t="phonesModel"></span> <select id="phones"></select></label>
+    <div id="musicOpts" style="margin-left:26px">
+      <label class="check"><input type="radio" name="musicMode" value="global"><span data-t="musicGlobal"></span></label>
+      <label class="check"><input type="radio" name="musicMode" value="apps"><span data-t="musicApps"></span></label>
+      <div id="musicApps" style="margin-left:26px"></div>
+      <label class="row"><span data-t="phonesModel"></span> <select id="phones"></select></label>
+      <p class="hint" data-t="musicHint"></p>
+    </div>
   </section>
 
   <section>
@@ -137,7 +142,10 @@ function render(s){
   // headphone model (ids as in phones-data.js)
   const ph = $('phones'); ph.innerHTML = '';
   for (const id of ['studio', 'wood', 'gamer', 'kids', 'aviator', 'hifi', 'premium', 'vintage', 'dj', 'winter', 'walkman']) ph.add(new Option(t.phoneNames[id], id));
-  ph.value = S.phones; ph.disabled = !S.music;
+  ph.value = S.phones;
+  $('musicOpts').classList.toggle('dim', !S.music);
+  document.querySelectorAll('input[name=musicMode]').forEach(r => { r.checked = r.value === S.musicMode; });
+  renderApps();
   // coat
   const coats = $('coats'); coats.innerHTML = '';
   for (const [id, sw] of COATS) {
@@ -194,6 +202,31 @@ $('avoidFullscreen').onchange = e => set({ avoidFullscreen:e.target.checked });
 $('autostart').onchange = e => set({ autostart:e.target.checked });
 $('music').onchange = e => set({ music:e.target.checked });
 $('phones').onchange = e => set({ phones:e.target.value });
+document.querySelectorAll('input[name=musicMode]').forEach(r => r.onchange = () => { set({ musicMode:r.value }); setTimeout(refreshApps, 100); });
+// apps that play sound: what plays now plus the ones already chosen
+let audio = { supported:true, apps:[] };
+function renderApps(){
+  const t = tr(), box = $('musicApps');
+  box.style.display = S.musicMode === 'apps' ? '' : 'none';
+  if (S.musicMode !== 'apps') return;
+  box.innerHTML = '';
+  const note = (text) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = text; box.appendChild(p); };
+  if (!audio.supported) return note(t.musicAppsUnsupported);
+  const list = audio.apps.slice();
+  for (const id of S.musicApps) if (!list.some(a => a.id === id)) list.push({ id, name:id, playing:false });
+  if (!list.length) return note(t.musicAppsEmpty);
+  for (const a of list) {
+    const l = document.createElement('label'); l.className = 'check';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = S.musicApps.includes(a.id);
+    cb.onchange = () => set({ musicApps: cb.checked ? [...S.musicApps.filter(x => x !== a.id), a.id] : S.musicApps.filter(x => x !== a.id) });
+    const sp = document.createElement('span'); sp.textContent = a.name + (a.playing ? ' — ♪ ' + t.playingNow : '');
+    l.append(cb, sp); box.appendChild(l);
+  }
+}
+function refreshApps(){
+  if (S && S.music && S.musicMode === 'apps' && !document.hidden) invoke('audio_apps').then(r => { audio = r; renderApps(); }).catch(() => {});
+}
+setInterval(refreshApps, 3000);
 $('resetPos').onclick = () => invoke('reset_position');
 $('sleep').onclick = () => invoke('cat_action', { action:'sleep' });
 $('lick').onclick = () => invoke('cat_action', { action:'lick' });
@@ -208,7 +241,7 @@ $('grantInput').onclick = () => {
 };
 
 listen('settings', e => render(e.payload));
-Promise.all([invoke('get_settings'), invoke('input_backend'), invoke('shell_helper_status')]).then(([s, b, sh]) => { backend = b; shell = sh; render(s); });
+Promise.all([invoke('get_settings'), invoke('input_backend'), invoke('shell_helper_status')]).then(([s, b, sh]) => { backend = b; shell = sh; render(s); refreshApps(); });
 })();
 </script>
 </body>

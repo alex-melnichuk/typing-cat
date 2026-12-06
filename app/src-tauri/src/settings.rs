@@ -46,6 +46,10 @@ pub struct Settings {
     pub outline_width: f64,
     /// Headphones while music plays; swaying when it is loud (see music.rs).
     pub music: bool,
+    /// "global" — any sound (sways from 50 % loudness); "apps" — only `music_apps`, at any volume.
+    pub music_mode: String,
+    /// Apps to react to in the "apps" mode (process names in lower case, see music.rs).
+    pub music_apps: Vec<String>,
     /// Headphone model id from ui/phones-data.js.
     pub phones: String,
     /// Window position (physical pixels); None — place in the bottom-right corner.
@@ -71,6 +75,8 @@ impl Default for Settings {
             outline_color: "#22231f".into(),
             outline_width: 1.5,
             music: true,
+            music_mode: "global".into(),
+            music_apps: vec![],
             phones: "studio".into(),
             x: None,
             y: None,
@@ -93,6 +99,9 @@ impl Settings {
         self.opacity = fix(self.opacity, 0.1, 1.0, 1.0);
         self.hover_opacity = fix(self.hover_opacity, 0.05, 1.0, 0.6);
         self.outline_width = fix(self.outline_width, 0.5, 4.0, 1.5);
+        if self.music_mode != "apps" {
+            self.music_mode = "global".into();
+        }
         if self.layer != "desktop" {
             self.layer = "top".into();
         }

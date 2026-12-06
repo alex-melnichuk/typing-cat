@@ -43,6 +43,24 @@ impl Debounce {
     }
 }
 
+/// What to react to (settings `musicMode` / `musicApps`).
+#[derive(Clone, PartialEq)]
+pub enum Mode {
+    /// any sound; from 50 % loudness the cat sways
+    Global,
+    /// only these apps (keys as in [`AudioApp::id`]); at any volume, and the cat always sways
+    Apps(Vec<String>),
+}
+
+/// An app that plays (or has played) sound, for the list in the settings.
+#[derive(serde::Serialize, Clone)]
+pub struct AudioApp {
+    /// stable key: the process name in lower case ("aimp", "firefox", "chrome")
+    pub id: String,
+    pub name: String,
+    pub playing: bool,
+}
+
 pub struct Detector {
     debounce: Debounce,
     level: f32,
@@ -58,9 +76,12 @@ impl Detector {
     }
 
     /// (playing, loudness 0…1)
-    pub fn sample(&mut self) -> (bool, f32) {
+    pub fn sample(&mut self, mode: &Mode) -> (bool, f32) {
         let now = Instant::now();
-        let (playing, level) = self.sys.sample().unwrap_or((false, 0.0));
+        let (playing, level) = self.sys.sample(mode).unwrap_or((false, 0.0));
+        if std::env::var_os("MURCHYK_DEBUG").is_some() {
+            eprintln!("music raw: playing={playing} level={level}");
+        }
         if playing {
             self.level = level;
         }
@@ -74,9 +95,20 @@ impl Detector {
     }
 }
 
+/// Apps that play sound right now or have an open player/stream (for the settings list).
+pub fn audio_apps() -> Vec<AudioApp> {
+    imp::Sys::new().apps()
+}
+
+/// Whether the platform can tell apps apart (otherwise the "apps" mode works like "global").
+pub fn apps_supported() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /* ---------- Linux: MPRIS + pactl ---------- */
 #[cfg(target_os = "linux")]
 mod imp {
+    use super::{AudioApp, Mode};
     use serde_json::Value;
     use std::collections::HashSet;
     use std::process::{Command, Stdio};
@@ -91,11 +123,16 @@ mod imp {
         retry_at: Instant,
     }
 
-    struct Player {
+    /// A sound source: an MPRIS player or a playback stream.
+    struct Source {
+        key: String,
+        name: String,
+        mpris: bool,
+        /// player: PlaybackStatus == Playing; stream: not corked and not muted
         playing: bool,
-        volume: f64,
+        /// stream: stream volume × output device volume; player: player volume
+        level: f64,
         pid: Option<u32>,
-        binary: Option<String>,
     }
 
     fn pactl(args: &[&str]) -> Option<Value> {
@@ -112,9 +149,19 @@ mod imp {
 
     /// The loudest channel of a pactl volume object, 1.0 = 100 %.
     fn volume(v: &Value) -> f64 {
-        v.as_object().map_or(1.0, |chans| {
-            chans.values().filter_map(|c| c["value"].as_f64()).fold(0.0, f64::max) / 65536.0
-        })
+        v.as_object().map_or(1.0, |chans| chans.values().filter_map(|c| c["value"].as_f64()).fold(0.0, f64::max) / 65536.0)
+    }
+
+    fn comm(pid: u32) -> Option<String> {
+        std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_lowercase())
+    }
+
+    /// "PipeWire ALSA [AIMP]" → "AIMP" (apps playing through the ALSA plugin)
+    fn clean_name(n: &str) -> String {
+        match (n.find('['), n.rfind(']')) {
+            (Some(a), Some(b)) if b > a + 1 => n[a + 1..b].to_string(),
+            _ => n.to_string(),
+        }
     }
 
     impl Sys {
@@ -134,7 +181,7 @@ mod imp {
             self.bus.as_ref()
         }
 
-        fn players(&mut self) -> Vec<Player> {
+        fn players(&mut self) -> Vec<Source> {
             let Some(bus) = self.bus() else { return vec![] };
             let names: Vec<String> = match bus
                 .call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "ListNames", &())
@@ -148,89 +195,99 @@ mod imp {
             };
             names
                 .into_iter()
-                .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
-                .map(|name| {
-                    let prop = |p: &str| -> Option<OwnedValue> {
-                        bus.call_method(
-                            Some(name.as_str()),
-                            "/org/mpris/MediaPlayer2",
-                            Some("org.freedesktop.DBus.Properties"),
-                            "Get",
-                            &("org.mpris.MediaPlayer2.Player", p),
-                        )
-                        .ok()?
-                        .body()
-                        .deserialize::<OwnedValue>()
-                        .ok()
+                .filter_map(|name| name.strip_prefix("org.mpris.MediaPlayer2.").map(|s| (name.clone(), s.to_string())))
+                .map(|(name, short)| {
+                    let prop = |iface: &str, p: &str| -> Option<OwnedValue> {
+                        bus.call_method(Some(name.as_str()), "/org/mpris/MediaPlayer2", Some("org.freedesktop.DBus.Properties"), "Get", &(iface, p))
+                            .ok()?
+                            .body()
+                            .deserialize::<OwnedValue>()
+                            .ok()
                     };
-                    let playing = prop("PlaybackStatus").and_then(|v| String::try_from(v).ok()).map_or(false, |s| s == "Playing");
-                    let volume = prop("Volume").and_then(|v| f64::try_from(v).ok()).unwrap_or(1.0).clamp(0.0, 1.0);
+                    let player = "org.mpris.MediaPlayer2.Player";
+                    let playing = prop(player, "PlaybackStatus").and_then(|v| String::try_from(v).ok()).map_or(false, |s| s == "Playing");
+                    let level = prop(player, "Volume").and_then(|v| f64::try_from(v).ok()).unwrap_or(1.0).clamp(0.0, 1.0);
                     let pid = bus
-                        .call_method(
-                            Some("org.freedesktop.DBus"),
-                            "/org/freedesktop/DBus",
-                            Some("org.freedesktop.DBus"),
-                            "GetConnectionUnixProcessID",
-                            &(name.as_str(),),
-                        )
+                        .call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(name.as_str(),))
                         .ok()
                         .and_then(|m| m.body().deserialize::<u32>().ok());
-                    let binary = pid.and_then(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).ok()).map(|s| s.trim().to_string());
-                    Player { playing, volume, pid, binary }
+                    // "chromium.instance19870" → "chromium"
+                    let base = short.split('.').next().unwrap_or(&short).to_lowercase();
+                    let key = pid.and_then(comm).unwrap_or(base.clone());
+                    let name = prop("org.mpris.MediaPlayer2", "Identity").and_then(|v| String::try_from(v).ok()).unwrap_or(base);
+                    Source { key, name, mpris: true, playing, level, pid }
                 })
                 .collect()
         }
 
-        pub fn sample(&mut self) -> Option<(bool, f32)> {
-            let players = self.players();
+        /// Playback streams (without notification sounds) and the default output device volume.
+        fn streams(&self) -> (Vec<Source>, Option<f64>) {
             let sinks = pactl(&["list", "sinks"]);
             let inputs = pactl(&["list", "sink-inputs"]);
             let default_sink = pactl(&["info"]).and_then(|i| i["default_sink_name"].as_str().map(String::from));
-
-            // output devices: index -> volume (0 if muted)
             let sink_vol = |pred: &dyn Fn(&Value) -> bool| -> Option<f64> {
-                sinks.as_ref()?.as_array()?.iter().find(|s| pred(s)).map(|s| {
-                    if s["mute"].as_bool().unwrap_or(false) { 0.0 } else { volume(&s["volume"]) }
-                })
+                sinks.as_ref()?.as_array()?.iter().find(|s| pred(s)).map(|s| if s["mute"].as_bool().unwrap_or(false) { 0.0 } else { volume(&s["volume"]) })
             };
             let default_vol = sink_vol(&|s| default_sink.as_deref().map_or(false, |d| s["name"].as_str() == Some(d)));
-
-            let pids: HashSet<u32> = players.iter().filter_map(|p| p.pid).collect();
-            let bins: HashSet<&str> = players.iter().filter_map(|p| p.binary.as_deref()).collect();
-            let player_playing = players.iter().any(|p| p.playing);
-            let player_vol = players.iter().filter(|p| p.playing).map(|p| p.volume).fold(0.0, f64::max);
-
-            // playback streams that are not paused and not muted (and not notification sounds)
-            let mut other = 0.0_f64; // loudest stream of an app without an MPRIS player
-            let mut covered = 0.0_f64; // loudest stream of an app with an MPRIS player
-            let mut any_covered = false;
-            let mut has_other = false;
+            let mut out = vec![];
             for s in inputs.as_ref().and_then(|v| v.as_array()).into_iter().flatten() {
                 let props = &s["properties"];
-                if s["corked"].as_bool().unwrap_or(false) || s["mute"].as_bool().unwrap_or(false) {
-                    continue;
-                }
                 if matches!(props["media.role"].as_str(), Some("event" | "notification" | "a11y")) {
                     continue;
                 }
                 let dev = s["sink"].as_u64();
-                let out = sink_vol(&|k| k["index"].as_u64() == dev).or(default_vol).unwrap_or(1.0);
-                let v = volume(&s["volume"]) * out;
+                let out_vol = sink_vol(&|k| k["index"].as_u64() == dev).or(default_vol).unwrap_or(1.0);
+                let raw_name = props["application.name"].as_str().unwrap_or("");
+                let name = clean_name(raw_name);
                 let pid = props["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
-                let bin = props["application.process.binary"].as_str();
-                if pid.map_or(false, |p| pids.contains(&p)) || bin.map_or(false, |b| bins.contains(b)) {
-                    covered = covered.max(v);
-                    any_covered = true;
-                } else {
-                    other = other.max(v);
-                    has_other |= v > 0.0;
+                let key = props["application.process.binary"].as_str().map(|b| b.to_lowercase()).unwrap_or_else(|| name.to_lowercase());
+                if key.is_empty() {
+                    continue;
                 }
+                out.push(Source {
+                    key,
+                    name,
+                    mpris: false,
+                    playing: !s["corked"].as_bool().unwrap_or(false) && !s["mute"].as_bool().unwrap_or(false),
+                    level: volume(&s["volume"]) * out_vol,
+                    pid,
+                });
+            }
+            (out, default_vol)
+        }
+
+        pub fn sample(&mut self, mode: &Mode) -> Option<(bool, f32)> {
+            let players = self.players();
+            let (streams, default_vol) = self.streams();
+            // a stream of an app that has an MPRIS player is judged by the player (a paused tab can keep its stream open)
+            let pids: HashSet<u32> = players.iter().filter_map(|p| p.pid).collect();
+            let keys: HashSet<&str> = players.iter().map(|p| p.key.as_str()).collect();
+            let covered = |s: &Source| s.pid.map_or(false, |p| pids.contains(&p)) || keys.contains(s.key.as_str());
+
+            if let Mode::Apps(apps) = mode {
+                // only the chosen apps; at any volume (counts as loud)
+                let chosen = |k: &str| apps.iter().any(|a| a == k);
+                let playing = players.iter().any(|p| p.playing && chosen(&p.key))
+                    || streams.iter().any(|s| s.playing && s.level > 0.0 && chosen(&s.key) && !covered(s));
+                return Some((playing, if playing { 1.0 } else { 0.0 }));
             }
 
+            let player_playing = players.iter().any(|p| p.playing);
+            let player_vol = players.iter().filter(|p| p.playing).map(|p| p.level).fold(0.0, f64::max);
+            let (mut covered_lv, mut any_covered, mut other, mut has_other) = (0.0_f64, false, 0.0_f64, false);
+            for s in streams.iter().filter(|s| s.playing) {
+                if covered(s) {
+                    covered_lv = covered_lv.max(s.level);
+                    any_covered = true;
+                } else {
+                    other = other.max(s.level);
+                    has_other |= s.level > 0.0;
+                }
+            }
             let player_level = if !player_playing {
                 0.0
             } else if any_covered {
-                covered * player_vol
+                covered_lv * player_vol
             } else {
                 // no stream info (no pactl): the system volume
                 default_vol.unwrap_or(1.0) * player_vol
@@ -239,8 +296,27 @@ mod imp {
             let level = player_level.max(if has_other { other } else { 0.0 });
             Some((playing, level.clamp(0.0, 1.0) as f32))
         }
-    }
 
+        /// Every app with an MPRIS player or a playback stream, once per key.
+        pub fn apps(&mut self) -> Vec<AudioApp> {
+            let mut players = self.players();
+            let (streams, _) = self.streams();
+            players.extend(streams);
+            let mut out: Vec<AudioApp> = vec![];
+            for s in players {
+                match out.iter_mut().find(|a| a.id == s.key) {
+                    Some(a) => {
+                        a.playing |= s.playing && (s.mpris || s.level > 0.0);
+                        if s.mpris {
+                            a.name = s.name;
+                        }
+                    }
+                    None => out.push(AudioApp { id: s.key, name: s.name, playing: s.playing && (s.mpris || s.level > 0.0) }),
+                }
+            }
+            out
+        }
+    }
 }
 
 /* ---------- Windows: peak meter + system volume ---------- */
@@ -277,7 +353,11 @@ mod imp {
             }
         }
 
-        pub fn sample(&mut self) -> Option<(bool, f32)> {
+        pub fn apps(&mut self) -> Vec<super::AudioApp> {
+            vec![]
+        }
+
+        pub fn sample(&mut self, _mode: &super::Mode) -> Option<(bool, f32)> {
             if self.dev.is_none() || Instant::now() >= self.refresh_at {
                 self.dev = Self::open();
                 self.refresh_at = Instant::now() + Duration::from_secs(3);
@@ -346,7 +426,11 @@ mod imp {
             Sys
         }
 
-        pub fn sample(&mut self) -> Option<(bool, f32)> {
+        pub fn apps(&mut self) -> Vec<super::AudioApp> {
+            vec![]
+        }
+
+        pub fn sample(&mut self, _mode: &super::Mode) -> Option<(bool, f32)> {
             let dev: u32 = get(SYSTEM, DEFAULT_OUTPUT, GLOBAL, 0)?;
             let running = get::<u32>(dev, RUNNING_SOMEWHERE, GLOBAL, 0).unwrap_or(0) != 0;
             let muted = get::<u32>(dev, MUTE, OUTPUT, 0).unwrap_or(0) != 0;
@@ -390,7 +474,9 @@ mod tests {
         let mut sys = imp::Sys::new();
         for _ in 0..3 {
             let t = std::time::Instant::now();
-            println!("playing, loudness: {:?} in {:?}", sys.sample(), t.elapsed());
+            println!("global: {:?} in {:?}", sys.sample(&Mode::Global), t.elapsed());
+            println!("apps: {:?}", sys.apps().iter().map(|a| (a.id.clone(), a.name.clone(), a.playing)).collect::<Vec<_>>());
+            println!("only aimp: {:?}", sys.sample(&Mode::Apps(vec!["aimp".into()])));
             std::thread::sleep(Detector::INTERVAL);
         }
     }

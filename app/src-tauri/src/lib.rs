@@ -73,6 +73,13 @@ fn cat_action(action: String) {
     catproc::send(&json!({ "t": "action", "name": action }));
 }
 
+/// Apps that play sound (for the "react to these apps" list in the settings).
+#[tauri::command]
+async fn audio_apps() -> serde_json::Value {
+    let apps = tauri::async_runtime::spawn_blocking(music::audio_apps).await.unwrap_or_default();
+    json!({ "supported": music::apps_supported(), "apps": apps })
+}
+
 /// Diagnostics (only with MURCHYK_DEBUG): prints messages from the cat window to the console.
 #[tauri::command]
 fn debug_log(msg: String) {
@@ -477,15 +484,16 @@ fn start_music_watch(app: AppHandle) {
         loop {
             let s = current(&app);
             let active = s.music && app.state::<AppState>().shown.load(Ordering::Relaxed);
+            let mode = if s.music_mode == "apps" { music::Mode::Apps(s.music_apps.clone()) } else { music::Mode::Global };
             let now = if active {
-                det.sample()
+                det.sample(&mode)
             } else {
                 det.reset();
                 (false, 0.0)
             };
             if sent.map_or(true, |(on, lv)| on != now.0 || (lv - now.1).abs() > 0.02) {
                 if std::env::var_os("MURCHYK_DEBUG").is_some() {
-                    eprintln!("music: playing={} level={}", now.0, now.1);
+                    eprintln!("music: playing={} level={} active={active} shown={}", now.0, now.1, app.state::<AppState>().shown.load(Ordering::Relaxed));
                 }
                 *music::LAST.lock().unwrap() = now;
                 catproc::send(&json!({ "t": "music", "on": now.0, "level": now.1 }));
@@ -595,7 +603,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .invoke_handler(tauri::generate_handler![
-            get_settings, set_settings, open_settings, reset_position, cat_action, input_backend, grant_input_access, debug_log, shell_helper_status, install_shell_helper, quit_app
+            get_settings, set_settings, open_settings, reset_position, cat_action, audio_apps, input_backend, grant_input_access, debug_log, shell_helper_status, install_shell_helper, quit_app
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

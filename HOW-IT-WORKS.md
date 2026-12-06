@@ -177,6 +177,7 @@ settings.html ◄──"settings" event──┘     ▲                        
 - `cat_action`: an action for the cat (`sleep`, `lick`, ...).
 - `input_backend`, `grant_input_access`: which input backend is active, and granting input access (Linux).
 - `shell_helper_status`, `install_shell_helper`: the GNOME extension.
+- `audio_apps`: apps that play sound, for the "chosen apps" music mode.
 - `debug_log`: print a message to the console (only with `MURCHYK_DEBUG`).
 - `quit_app`: quit.
 
@@ -289,6 +290,11 @@ While the cat is shown and the "Headphones while music plays" setting is on, the
 | Windows (every 250 ms) | the default output device's peak meter (`IAudioMeterInformation`, a level meter, not a capture) is above silence | system volume (`IAudioEndpointVolume`), 0 if muted |
 | macOS (every 1 s) | CoreAudio `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device | system volume |
 
+**Two modes** (setting `musicMode`):
+
+- **Any sound** (`global`): everything above; the cat sways from loudness 0.5.
+- **Chosen apps** (`apps`, Linux only; elsewhere it works like `global`): only the apps ticked in the settings count, at any volume, and the level sent to the cat is 1.0, so it always sways. An app is identified by its process name in lower case: for an MPRIS player the `comm` of the bus name owner, for a stream `application.process.binary`, or the name in brackets of "PipeWire ALSA [AIMP]". The settings window lists the apps that have a player or a stream right now (Tauri command `audio_apps`, refreshed every 3 s) plus the ones already chosen.
+
 Sound has to last 1.2 s before the headphones go on (so a notification beep does not count) and be gone for 4 s before they come off (pauses between tracks). Loudness is on the volume-slider scale; from 0.5 the cat counts it as loud. `cargo test --lib live_music -- --ignored --nocapture` prints what the detector sees right now.
 
 The website cannot see system audio; its "Play music" button plays a small synthesized groove at the cat's tempo and calls `cat.music(true, 0.8)`.
@@ -318,6 +324,8 @@ The install button in the settings copies it to `~/.local/share/gnome-shell/exte
 | `layer` | `top` / `desktop` |
 | `avoidFullscreen`, `autostart`, `visible` | true / false |
 | `music` | headphones and swaying to music (default true) |
+| `musicMode` | `global` (any sound; sways from 50 % loudness) / `apps` (only `musicApps`, at any volume) |
+| `musicApps` | apps for the `apps` mode: process names in lower case (`aimp`, `firefox`, `chrome`, ...) |
 | `phones` | headphone model: `studio`, `wood`, `gamer`, `kids`, `aviator`, `hifi`, `premium`, `vintage`, `dj`, `winter`, `walkman` |
 | `language` | `uk` / `ru` / `en` / `pl` / `de` |
 | `outline`, `outlineColor`, `outlineWidth` | outline (0.5–4 px) |
