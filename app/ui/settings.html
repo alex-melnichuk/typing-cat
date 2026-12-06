@@ -81,6 +81,9 @@
     <label class="check"><input type="radio" name="layer" value="desktop"><span data-t="layerDesktop"></span></label>
     <label class="check"><input type="checkbox" id="avoidFullscreen"><span data-t="avoidFullscreen"></span></label>
     <label class="check"><input type="checkbox" id="autostart"><span data-t="autostart"></span></label>
+    <label class="check"><input type="checkbox" id="music"><span data-t="music"></span></label>
+    <p class="hint" data-t="musicHint"></p>
+    <label class="row"><span data-t="phonesModel"></span> <select id="phones"></select></label>
   </section>
 
   <section>
@@ -131,6 +134,10 @@ function render(s){
   const lang = $('language');
   if (!lang.options.length) for (const [k, name] of Object.entries(I18N.languages)) lang.add(new Option(name, k));
   lang.value = S.language;
+  // headphone model (ids as in phones-data.js)
+  const ph = $('phones'); ph.innerHTML = '';
+  for (const id of ['studio', 'wood', 'gamer', 'kids', 'aviator', 'hifi', 'premium', 'vintage', 'dj', 'winter', 'walkman']) ph.add(new Option(t.phoneNames[id], id));
+  ph.value = S.phones; ph.disabled = !S.music;
   // coat
   const coats = $('coats'); coats.innerHTML = '';
   for (const [id, sw] of COATS) {
@@ -156,6 +163,7 @@ function render(s){
   document.querySelectorAll('input[name=layer]').forEach(r => { r.checked = r.value === S.layer; });
   $('avoidFullscreen').checked = S.avoidFullscreen;
   $('autostart').checked = S.autostart;
+  $('music').checked = S.music;
   // whether the cat can see key presses in other apps
   const note = $('inputNote');
   note.textContent = backend === 'evdev' ? t.inputEvdev : backend === 'rdev' ? (isLinux ? t.inputRdevLinux : isMac ? t.inputRdevMac : '') : t.inputNone;
@@ -184,6 +192,8 @@ $('clickThrough').onchange = e => set({ clickThrough:e.target.checked });
 document.querySelectorAll('input[name=layer]').forEach(r => r.onchange = () => set({ layer:r.value }));
 $('avoidFullscreen').onchange = e => set({ avoidFullscreen:e.target.checked });
 $('autostart').onchange = e => set({ autostart:e.target.checked });
+$('music').onchange = e => set({ music:e.target.checked });
+$('phones').onchange = e => set({ phones:e.target.value });
 $('resetPos').onclick = () => invoke('reset_position');
 $('sleep').onclick = () => invoke('cat_action', { action:'sleep' });
 $('lick').onclick = () => invoke('cat_action', { action:'lick' });

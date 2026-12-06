@@ -63,6 +63,7 @@ This needs zig, cargo-zigbuild and the macOS SDK in `SDKROOT`. `Murchyk.app` is 
 - Separate opacity for normal and hover state (also works in click-through mode).
 - Always on top, or on the desktop only.
 - Hides while a fullscreen app is in the foreground (Windows, Linux/X11, and GNOME on Wayland with the GNOME extension).
+- Headphones while music plays; sways when it is loud (≥ 50 %) and you are not typing. No audio is recorded: Linux reads MPRIS and PulseAudio/PipeWire streams (`pactl`), Windows the output peak meter, macOS CoreAudio; loudness is the volume level. Can be turned off in the settings.
 - Size 20–300 % (slider, or Ctrl + mouse wheel over the cat).
 - Tray menu and settings are localized: Ukrainian, Russian, English, Polish, German (`uk`, `ru`, `en`, `pl`, `de`). The system language is used by default, falling back to English.
 

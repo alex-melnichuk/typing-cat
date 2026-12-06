@@ -42,13 +42,16 @@
   </div>
   <div class="bar">
     <button class="act" id="sleepBtn" type="button">😴 Put to sleep</button>
+    <button class="act" id="musicBtn" type="button">🎧 Play music</button>
+    <label class="opt">headphones <select id="phonesSel"></select></label>
     <label class="opt"><input type="checkbox" id="outlineOn"> Outline</label>
     <label class="opt" id="outlineOpts">color <input type="color" id="outlineColor" value="#22231f"> width <input type="range" id="outlineWidth" min="0.5" max="4" step="0.25" value="1.5"></label>
   </div>
-  <p class="hint">Press any keys, for example <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, or click the keys in the picture. Hold the cat's head to pet him.</p>
+  <p class="hint">Press any keys, for example <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, or click the keys in the picture. Hold the cat's head to pet him. Play some music and he puts on headphones and sways along.</p>
 </div>
 
 <script src="app/ui/vendor/three.min.js"></script>
+<script src="app/ui/phones-data.js"></script>
 <script src="app/ui/cat-engine.js"></script>
 <script>
 (() => {
@@ -118,6 +121,40 @@ addEventListener('pointerup', () => { cat.releaseVirtual(); cat.pet(false); cat.
 addEventListener('pointercancel', () => cat.releaseAll());
 addEventListener('wheel', e => cat.wheel(e.deltaY), { passive:true });
 document.getElementById('sleepBtn').onclick = () => cat.sleep();
+
+/* ---------- Music: a little synthesized groove at the cat's sway tempo (108 bpm) ---------- */
+const musicBtn = document.getElementById('musicBtn'), phonesSel = document.getElementById('phonesSel');
+cat.phones.forEach(p => phonesSel.add(new Option(p.name, p.id)));
+phonesSel.onchange = () => cat.setPhones(phonesSel.value);
+let ac = null, groove = 0, beatN = 0, nextBeat = 0;
+const BEAT = 60 / 108;
+function hit(t, f0, f1, dur, gain, type = 'sine'){
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+function hat(t){
+  const n = ac.createBufferSource(), b = ac.createBuffer(1, ac.sampleRate * 0.05, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const f = ac.createBiquadFilter(), g = ac.createGain(); f.type = 'highpass'; f.frequency.value = 7000; g.gain.value = 0.12;
+  n.buffer = b; n.connect(f).connect(g).connect(ac.destination); n.start(t);
+}
+const BASS = [55, 55, 65.4, 49];
+function schedule(){
+  while (nextBeat < ac.currentTime + 0.3) {
+    hit(nextBeat, 120, 40, 0.3, 0.6);                                  // kick
+    hat(nextBeat + BEAT / 2);                                          // off-beat hi-hat
+    hit(nextBeat + BEAT / 2, BASS[(beatN >> 1) % 4], BASS[(beatN >> 1) % 4], 0.25, 0.18, 'triangle');
+    beatN++; nextBeat += BEAT;
+  }
+}
+musicBtn.onclick = () => {
+  if (groove) { clearInterval(groove); groove = 0; cat.music(false, 0); musicBtn.textContent = '🎧 Play music'; return; }
+  ac = ac || new AudioContext(); ac.resume();
+  nextBeat = ac.currentTime + 0.05; beatN = 0; schedule(); groove = setInterval(schedule, 100);
+  cat.music(true, 0.8); musicBtn.textContent = '⏹ Stop music';
+};
 })();
 </script>
 </body>

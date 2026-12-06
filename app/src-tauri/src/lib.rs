@@ -10,6 +10,7 @@ mod i18n;
 mod input;
 #[cfg(target_os = "linux")]
 mod layout;
+mod music;
 #[cfg(target_os = "linux")]
 mod shell_helper;
 mod settings;
@@ -209,6 +210,8 @@ fn send_full_state(app: &AppHandle) {
     let hide = !s.visible || state.hidden_by_fullscreen.load(Ordering::Relaxed);
     state.shown.store(!hide, Ordering::Relaxed);
     catproc::send(&json!({ "t": "visible", "on": !hide }));
+    let (on, level) = *music::LAST.lock().unwrap();
+    catproc::send(&json!({ "t": "music", "on": on, "level": level }));
 }
 
 /// Handles a message from the cat process (called on a background thread).
@@ -466,6 +469,33 @@ fn start_cursor_watch(app: AppHandle) {
     });
 }
 
+/// Music: headphones while something plays, swaying when it is loud. Only while the cat is shown.
+fn start_music_watch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut det = music::Detector::new();
+        let mut sent: Option<(bool, f32)> = None;
+        loop {
+            let s = current(&app);
+            let active = s.music && app.state::<AppState>().shown.load(Ordering::Relaxed);
+            let now = if active {
+                det.sample()
+            } else {
+                det.reset();
+                (false, 0.0)
+            };
+            if sent.map_or(true, |(on, lv)| on != now.0 || (lv - now.1).abs() > 0.02) {
+                if std::env::var_os("MURCHYK_DEBUG").is_some() {
+                    eprintln!("music: playing={} level={}", now.0, now.1);
+                }
+                *music::LAST.lock().unwrap() = now;
+                catproc::send(&json!({ "t": "music", "on": now.0, "level": now.1 }));
+                sent = Some(now);
+            }
+            std::thread::sleep(if active { music::Detector::INTERVAL } else { Duration::from_secs(1) });
+        }
+    });
+}
+
 /// Hides the cat while a fullscreen app is active; saves the position.
 fn start_housekeeping(app: AppHandle) {
     std::thread::spawn(move || {
@@ -595,6 +625,7 @@ pub fn run() {
             input::start(handle.clone());
             start_cursor_watch(handle.clone());
             start_housekeeping(handle.clone());
+            start_music_watch(handle.clone());
             if std::env::var_os("MURCHYK_DEBUG").is_some() {
                 let h = handle.clone();
                 std::thread::spawn(move || loop {

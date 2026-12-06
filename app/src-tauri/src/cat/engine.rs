@@ -2,6 +2,7 @@
 //! Time is in milliseconds (like performance.now()); geometry uses f32.
 
 use super::coats::{self, Coat};
+use super::phones as phone_models;
 use super::geom::{self, lerp, smooth, CatmullRom3, CrType, Curve, Geo, Profile, QuadBezier3};
 use super::scene::{hex, MatId, MeshId, NodeId, Scene, Side};
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -43,6 +44,9 @@ const TROWS: usize = TS + 1 + TCAP;
 const STRIKE_UP: f64 = 30.0;
 const STRIKE_DOWN: f64 = 46.0;
 const STRIKE: f64 = STRIKE_UP + STRIKE_DOWN;
+/// music: level from which it counts as loud; sway tempo in ms per beat (108 bpm)
+const LOUD: f32 = 0.5;
+const BEAT_MS: f32 = 556.0;
 
 fn v3(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -115,6 +119,7 @@ struct St {
     blink_at: f64, blink_until: f64, gaze_x: f32, gaze_y: f32, pointer: Option<Vec2>, pointer_at: f64, phase: f32,
     mouse_down: bool, wig_x: f32, wig_z: f32, last_wheel: f64, wheel_at: f64, wheel_dir: f32, pet: bool, pet_until: f64,
     tail_down: f32, pupil: f32, thump: f32, chips: Vec<Chip>, ear_at: f64, act: Option<&'static str>, act_forced: bool, act_at: f64, act_until: f64, next_act: f64,
+    music: bool, music_level: f32, hp: f32, dance: f32, sway_ph: f32,
 }
 
 /// Random number generator (Math.random). In test mode it is the same LCG that gets injected into the browser.
@@ -184,6 +189,8 @@ pub struct Cat {
     ears: [NodeId; 2],
     eyes: Vec<Eye>,
     tongue: NodeId,
+    phones: NodeId,
+    phone_models: HashMap<String, NodeId>,
     tail_geo: usize,
     tail_node: NodeId,
     tail_k: f32,
@@ -495,6 +502,10 @@ impl Cat {
         let tongue = ellipsoid(&mut sc, Some(head), tongue_mat, v3(0.06, 0.085, 0.04));
         sc.nodes[tongue].visible = false;
 
+        // headphones: put on while music plays; each model is built the first time it is chosen (see phones.rs)
+        let phones = sc.node(Some(head));
+        sc.nodes[phones].visible = false;
+
         // whiskers
         for s in [-1.0_f32, 1.0] {
             for i in 0..3 {
@@ -549,13 +560,14 @@ impl Cat {
         let mut cat = Cat {
             sc, m, cam: Camera { pos: v3(0.0, 5.0, 10.2), target: v3(-0.1, 1.25, 0.45), fov: 23.0 * zoom, aspect: 1.0 },
             zoom, sleep_ms, keys, key_of, typed: HashMap::new(), paws, st, rng: Rng(seed),
-            shear, body_group, head_anchor, head, ears, eyes, tongue, tail_geo, tail_node, tail_k: -1.0, tail_curve,
+            shear, body_group, head_anchor, head, ears, eyes, tongue, phones, phone_models: HashMap::new(), tail_geo, tail_node, tail_k: -1.0, tail_curve,
             mouse, m_btn_l, m_wheel, rim_extra: 0.03, coat: coats::coats().remove(0), tex_dirty: true,
             outline_on: false, outline_color: hex("#22231f"), outline_width: 1.0,
             hearts: vec![], next_heart: 0.0, zzz_since: None, virt_key: None, overlays: vec![], w: 300.0, h: 312.0,
         };
         cat.shape_tail(0.0);
         cat.apply_coat();
+        cat.set_phones("");
         cat
     }
 
@@ -901,6 +913,24 @@ impl Cat {
     pub fn wake(&mut self, t: f64) {
         self.wake_at(t);
     }
+    /// Headphone model: an id from ui/phones-data.js (unknown → the first one).
+    pub fn set_phones(&mut self, id: &str) {
+        let list = phone_models::models();
+        let Some(c) = list.iter().find(|p| p["id"].as_str() == Some(id)).or(list.first()) else { return };
+        let id = c["id"].as_str().unwrap_or("").to_string();
+        if !self.phone_models.contains_key(&id) {
+            let n = phone_models::build(&mut self.sc, self.phones, c);
+            self.phone_models.insert(id.clone(), n);
+        }
+        for (k, &n) in &self.phone_models {
+            self.sc.nodes[n].visible = *k == id;
+        }
+    }
+    /// Music: on = something is playing (headphones), level = loudness 0…1 (from 0.5 the cat sways to it).
+    pub fn music(&mut self, on: bool, level: f32) {
+        self.st.music = on;
+        self.st.music_level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
+    }
     /// Reset the time base (after a pause, so the animation doesn't jump).
     pub fn reset_clock(&mut self, t: f64) {
         self.st.last = t;
@@ -934,6 +964,11 @@ impl Cat {
         self.st.last = t;
         let ease = |k: f32| 1.0 - (-dt * k).exp();
 
+        let loud = self.st.music && self.st.music_level >= LOUD;
+        if loud && self.st.sleep_at == 0.0 {
+            // loud music keeps the cat awake (it does not wake it up)
+            self.st.last_input = t;
+        }
         if self.st.sleep_at == 0.0 && t - self.st.last_input > self.sleep_ms {
             self.st.sleep_at = t;
         }
@@ -945,6 +980,28 @@ impl Cat {
         let mouse_active = t - self.st.last_mouse < 1600.0 && !sleeping && !forced;
         let lean_to_mouse = t - self.st.last_mouse < 2200.0 && self.st.last_mouse > self.st.last_key && !sleeping && !forced;
         let petting = self.st.pet || t < self.st.pet_until;
+
+        // music: headphones while it plays; when it is loud and nobody is typing, the cat sways to it
+        let dancing = loud && !recent_typing && !sleeping && !petting && !lean_to_mouse && !forced && self.st.down.is_empty();
+        self.st.hp += ((if self.st.music { 1.0 } else { 0.0 }) - self.st.hp) * ease(4.0);
+        self.st.dance += ((if dancing { 1.0 } else { 0.0 }) - self.st.dance) * ease(2.5);
+        if self.st.music || self.st.dance > 0.001 {
+            self.st.sway_ph += dt * PI * 1000.0 / BEAT_MS;
+            if self.st.sway_ph > PI * 2.0 {
+                self.st.sway_ph -= PI * 2.0;
+            }
+        }
+        let groove = self.st.dance * (0.75 + 0.5 * ((self.st.music_level - LOUD) / (1.0 - LOUD)).clamp(0.0, 1.0));
+        let swing = self.st.sway_ph.sin();
+        let sway = swing * groove;
+        let bob = swing.abs().powi(3) * groove;
+        {
+            let e = smooth(0.0, 1.0, self.st.hp);
+            let n = &mut self.sc.nodes[self.phones];
+            n.visible = self.st.hp > 0.02;
+            n.pos = v3(0.0, (1.0 - e) * 0.9, (1.0 - e) * -0.1);
+            n.scale = Vec3::splat(lerp(1.12, 1.0, e));
+        }
 
         // mouse wiggle
         self.st.wig_x *= (-dt * 5.0).exp();
@@ -993,7 +1050,7 @@ impl Cat {
         let (pl, pr) = (&self.paws[0], &self.paws[1]);
         let paw_shift = (if pl.pos.z > 0.86 { pl.pos.x - rest(0).x } else { 0.0 }) + (if pr.pos.z > 0.86 { pr.pos.x - rest(1).x } else { 0.0 });
         self.st.sx += ((paw_shift * 0.13).clamp(-0.2, 0.2) - self.st.mouse_lean * 0.24 - self.st.sx) * ease(9.0);
-        let sx = self.st.sx + self.st.thump * 0.012 * if self.st.last_side == 0 { -1.0 } else { 1.0 };
+        let sx = self.st.sx + self.st.thump * 0.012 * if self.st.last_side == 0 { -1.0 } else { 1.0 } + sway * 0.07;
         let fwd = self.st.fwd;
         // Matrix4.set (row-major) → glam (column-major)
         self.sc.nodes[self.shear].matrix = Some(Mat4::from_cols(
@@ -1004,7 +1061,7 @@ impl Cat {
         ));
         self.sc.nodes[self.body_group].scale = v3(
             P.body_w * (1.0 + breathe * 0.012),
-            P.body_h * (1.0 + breathe * 0.012 - self.st.thump * 0.012),
+            P.body_h * (1.0 + breathe * 0.012 - self.st.thump * 0.012 - bob * 0.015),
             1.0 + breathe * 0.02,
         );
 
@@ -1013,10 +1070,11 @@ impl Cat {
         let td = self.st.tail_down;
         self.shape_tail(if td < 0.003 { 0.0 } else if td > 0.997 { 1.0 } else { td });
         self.sc.nodes[self.tail_node].rot.z =
-            ((t / 900.0).sin() as f32) * 0.05 * (1.0 - td) + if recent_key { ((t / 160.0).sin() as f32) * 0.02 } else { 0.0 };
+            ((t / 900.0).sin() as f32) * 0.05 * (1.0 - td) + if recent_key { ((t / 160.0).sin() as f32) * 0.02 } else { 0.0 }
+            + swing * 0.05 * self.st.hp * (1.0 - td) + sway * 0.06; // taps the tail to the music
 
         // random idle actions when nothing else is happening
-        let calm = !recent_typing && !sleeping && !petting && !lean_to_mouse;
+        let calm = !recent_typing && !sleeping && !petting && !lean_to_mouse && !dancing;
         if calm && t > self.st.next_act {
             const ACTS: [&str; 9] = ["lookL", "lookR", "tilt", "ear", "ear", "lick", "lick", "stare", "stare"];
             let a = ACTS[(self.rng.next() * ACTS.len() as f64).floor() as usize];
@@ -1052,7 +1110,7 @@ impl Cat {
             Some(p) => limit(p.x * 1.2, p.y * 1.3, 0.8),
             None => (0.0, 0.0),
         };
-        let idle_stare = !sleeping && !recent_typing && !petting && !lean_to_mouse
+        let idle_stare = !sleeping && !recent_typing && !petting && !lean_to_mouse && !dancing
             && (act == Some("stare") || (act.is_none() && t - self.st.last_mouse.max(self.st.last_key) > 9000.0));
         let side_sign = if self.st.last_side == 0 { -1.0 } else { 1.0 };
         let turn = if sleeping || idle_stare { 0.0 }
@@ -1070,11 +1128,11 @@ impl Cat {
         self.st.nod += (nod - self.st.nod) * ease(6.0);
         self.st.tilt += (tilt - self.st.tilt) * ease(5.0);
         let ear_wiggle = if t - self.st.ear_at < 420.0 { (((t - self.st.ear_at) / 420.0) as f32 * PI * 2.0).sin() * 0.28 } else { 0.0 };
-        self.sc.nodes[self.ears[0]].rot.z = 0.24 + ear_wiggle;
-        self.sc.nodes[self.ears[1]].rot.z = -0.24 - ear_wiggle * 0.5;
+        self.sc.nodes[self.ears[0]].rot.z = 0.24 + ear_wiggle + bob * 0.08;
+        self.sc.nodes[self.ears[1]].rot.z = -0.24 - ear_wiggle * 0.5 - bob * 0.08;
 
-        self.sc.nodes[self.head].rot = v3(self.st.nod + self.st.thump * 0.05, self.st.turn, self.st.tilt);
-        let hy = 2.3 * P.body_h + P.head_y + breathe * 0.018 - if sleeping { 0.14 } else { 0.0 } - self.st.thump * 0.02;
+        self.sc.nodes[self.head].rot = v3(self.st.nod + self.st.thump * 0.05 + bob * 0.12, self.st.turn + sway * 0.1, self.st.tilt - sway * 0.16);
+        let hy = 2.3 * P.body_h + P.head_y + breathe * 0.018 - if sleeping { 0.14 } else { 0.0 } - self.st.thump * 0.02 - bob * 0.025;
         self.sc.nodes[self.head_anchor].matrix = Some(Mat4::from_cols(
             Vec4::new(1.0, 0.0, 0.0, 0.0),
             Vec4::new(-sx, 1.0, -fwd, 0.0),
@@ -1091,7 +1149,8 @@ impl Cat {
             self.st.blink_until = t + 130.0;
             self.st.blink_at = t + self.rng.range(2600.0, 5600.0);
         }
-        let shut = if sleeping || petting || lick || t < self.st.blink_until { 1.0 } else { 0.0 };
+        // dancing: eyes half closed
+        let shut = if sleeping || petting || lick || t < self.st.blink_until { 1.0 } else { 0.3 * self.st.dance };
         self.st.lid += (shut - self.st.lid) * (1.0 - (-dt_raw * if shut > self.st.lid { 34.0 } else { 16.0 }).exp());
         let gaze_x = if idle_stare { 0.0 } else if follow { gx } else if lean_to_mouse { -0.8 } else if recent_key { 0.5 * side_sign } else if p.is_some() { gx } else { 0.0 };
         let gaze_y = if idle_stare { 0.0 } else if follow { gy } else if recent_key || lean_to_mouse { 1.0 } else if p.is_some() { gy } else { 0.0 };
@@ -1181,6 +1240,9 @@ impl Cat {
                     if typing {
                         target = up(side);
                         target.z += fwd * 0.6;
+                    } else if self.st.dance > 0.01 {
+                        // taps its paws
+                        target.y += (swing * if side == 0 { 1.0 } else { -1.0 }).max(0.0) * 0.07 * groove;
                     }
                     pw.pos = pw.pos.lerp(target, ease(if typing { 20.0 } else { 9.0 }));
                     if typing {
@@ -1252,6 +1314,7 @@ impl Cat {
 
         // frame rate: active = every frame; idle = 30; sleeping = 10
         let busy = recent_typing || t - self.st.last_mouse < 2200.0 || t - self.st.last_input < 1500.0 || petting || forced
+            || self.st.dance > 0.01 || (self.st.hp > 0.002 && self.st.hp < 0.998)
             || !self.st.down.is_empty() || !self.st.chips.is_empty() || !self.hearts.is_empty();
         if busy { 0 } else if sleeping { 10 } else { 30 }
     }

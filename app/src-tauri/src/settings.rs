@@ -44,6 +44,10 @@ pub struct Settings {
     pub outline: bool,
     pub outline_color: String,
     pub outline_width: f64,
+    /// Headphones while music plays; swaying when it is loud (see music.rs).
+    pub music: bool,
+    /// Headphone model id from ui/phones-data.js.
+    pub phones: String,
     /// Window position (physical pixels); None — place in the bottom-right corner.
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -66,6 +70,8 @@ impl Default for Settings {
             outline: false,
             outline_color: "#22231f".into(),
             outline_width: 1.5,
+            music: true,
+            phones: "studio".into(),
             x: None,
             y: None,
         }

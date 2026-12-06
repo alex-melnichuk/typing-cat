@@ -34,6 +34,7 @@ The builds are not code-signed yet, so the first launch needs one extra step:
 
 - Mirrors your typing in any application, key by key, plus mouse moves, clicks and scrolling
 - Idle life: falls asleep after a while, licks its paw, looks around, twitches its ears
+- Puts on headphones while music plays, and sways along when it is loud and you are not typing (nothing is recorded: it only reads playback state and volume)
 - Hold its head to pet it; drag it anywhere on the screen; right-click opens settings
 - 15 coats (tuxedo, orange tabby, calico, siamese, tortoiseshell, …) or your own fur, paw and eye colours
 - Optional outline, size (`Ctrl` + mouse wheel over the cat), opacity, and a separate opacity when the cursor is over it
