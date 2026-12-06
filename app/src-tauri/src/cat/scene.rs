@@ -23,6 +23,8 @@ pub struct Material {
     /// 0 = no texture, 1 = body, 2 = head
     pub map: u8,
     pub poly_offset: Option<(f32, f32)>,
+    /// below 1 the material is transparent: blended after the opaque meshes, back to front (three.js transparent + opacity)
+    pub opacity: f32,
 }
 
 pub struct Node {
@@ -83,7 +85,7 @@ impl Scene {
         self.geos.len() - 1
     }
     pub fn mat(&mut self, color: &str, side: Side) -> MatId {
-        self.mats.push(Material { color: hex(color), side, vertex_colors: false, map: 0, poly_offset: None });
+        self.mats.push(Material { color: hex(color), side, vertex_colors: false, map: 0, poly_offset: None, opacity: 1.0 });
         self.mats.len() - 1
     }
     /// A mesh as a separate node (in three.js a Mesh is also an Object3D).

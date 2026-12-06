@@ -284,6 +284,7 @@ const tongue = ellipsoid(basic('#f08a98'), 0.06, 0.085, 0.04); tongue.visible = 
 const phones = new THREE.Group(); phones.visible = false; head.add(phones);
 const PHONES = window.MURCHYK_PHONES || [];
 const phoneModels = new Map();
+const phoneMats = [];   // every headphone material (they fade when put on and taken off)
 let phoneId = null;
 // geometry generators (the native engine has identical ones in geom.rs)
 function geoOf(pos, idx){ const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g; }
@@ -331,7 +332,7 @@ function puckGeo(w, h, r, depth, bev){   // rounded rectangle extruded along +z 
 const SPH = new THREE.SphereGeometry(1, 20, 14);
 function buildPhones(c){
   const root = new THREE.Group(); phones.add(root);
-  const mats = {}, mat = (k) => mats[k] || (mats[k] = basic(c.col[k] || '#ff00ff', { side:THREE.DoubleSide }));
+  const mats = {}, mat = (k) => mats[k] || (mats[k] = basic(c.col[k] || '#ff00ff', { side:THREE.DoubleSide }), phoneMats.push(mats[k]), mats[k]);
   const put = (geo, k, parent, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => {
     const m = new THREE.Mesh(geo, mat(k)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); parent.add(m); return m; };
   const E = (k, parent, x, y, z, sx, sy, sz) => put(SPH, k, parent, x, y, z, sx, sy, sz);
@@ -645,7 +646,7 @@ function applyCoat(){
 
 /* ---------- State ---------- */
 const STRIKE_UP = 30, STRIKE_DOWN = 46, STRIKE = STRIKE_UP + STRIKE_DOWN;   // ms: raise paw / strike
-const LOUD = 0.5, BEAT_MS = 556;   // music: level from which it counts as loud; sway tempo (108 bpm)
+const LOUD = 0.5, BEAT_MS = 556, PHONES_S = 0.9;   // music: level from which it counts as loud; sway tempo (108 bpm); seconds to put headphones on/off
 const SLEEP_MS = opts.sleepMs || 25000;
 const now0 = performance.now();
 const st = {
@@ -654,7 +655,7 @@ const st = {
   blinkAt:now0 + 2500, blinkUntil:0, gazeX:0, gazeY:0, pointer:null, pointerAt:-1e9, phase:0,
   mouseDown:false, wigX:0, wigZ:0, lastWheel:-1e9, wheelAt:-1e9, wheelDir:1, pet:false, petUntil:0,
   tailDown:0, pupil:1, thump:0, chips:[], earAt:-1e9, act:null, actUntil:0, nextAct:now0 + 6000,
-  music:false, musicLevel:0, hp:0, dance:0, swayPh:0,
+  music:false, musicLevel:0, hp:0, ph:0, dance:0, swayPh:0,
 };
 const isSleeping = (t) => st.sleepAt && t > st.sleepAt;
 function wake(t){
@@ -790,10 +791,14 @@ function frame(){
   if (st.music || st.dance > 0.001) { st.swayPh += dt * Math.PI * 1000 / BEAT_MS; if (st.swayPh > Math.PI * 2) st.swayPh -= Math.PI * 2; }
   const groove = st.dance * (0.75 + 0.5 * clamp((st.musicLevel - LOUD) / (1 - LOUD), 0, 1));
   const swing = Math.sin(st.swayPh), sway = swing * groove, bob = Math.abs(swing) ** 3 * groove;
-  { const e = smooth(0, 1, st.hp);
-    phones.visible = st.hp > 0.02;
-    phones.position.set(0, (1 - e) * 0.9, (1 - e) * -0.1);
-    phones.scale.setScalar(lerp(1.12, 1, e)); }
+  // taking them off: the cups spread apart, then the headphones lift a little and fade (putting on = the reverse)
+  st.ph = clamp(st.ph + (st.music ? dt : -dt) / PHONES_S, 0, 1);
+  { const q = 1 - st.ph, out3 = (x) => 1 - (1 - x) ** 3, io3 = (x) => x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
+    const spread = out3(clamp(q / 0.45, 0, 1)), lift = io3(clamp((q - 0.3) / 0.7, 0, 1)), a = 1 - clamp((q - 0.55) / 0.45, 0, 1);
+    phones.visible = st.ph > 0.01;
+    phones.position.set(0, lift * 0.25, 0);
+    phones.scale.set(1 + spread * 0.28, 1 + spread * 0.06, 1 + spread * 0.1);
+    for (const m of phoneMats) { m.transparent = a < 0.999; m.opacity = a; } }
 
   // the mouse moves
   st.wigX *= Math.exp(-dt * 5); st.wigZ *= Math.exp(-dt * 5);
@@ -982,7 +987,7 @@ function frame(){
     c.el.style.opacity = String(Math.min(1, (t - c.born) / 80) * (1 - f));
     return true;
   });
-  const busy = recentTyping || t - st.lastMouse < 2200 || t - st.lastInput < 1500 || petting || forced || st.dance > 0.01 || (st.hp > 0.002 && st.hp < 0.998)
+  const busy = recentTyping || t - st.lastMouse < 2200 || t - st.lastInput < 1500 || petting || forced || st.dance > 0.01 || (st.hp > 0.002 && st.hp < 0.998) || (st.ph > 0 && st.ph < 1)
     || st.down.size > 0 || st.chips.length > 0;
   const fps = busy ? 0 : sleeping ? FPS_SLEEP : FPS_IDLE;
   schedule(fps ? 1000 / fps - (performance.now() - t) : 0);

@@ -18,7 +18,7 @@ S={
                      {'at':1210,'calls':[['music',True,0.9]]},{'at':2400,'shot':'dance_a'},{'at':2680,'shot':'dance_b'},
                      {'at':2700,'calls':[['setCoat','orange']]},{'at':2820,'shot':'dance_orange'},
                      {'at':2830,'calls':[['keyDown','KeyA','a']]},{'at':3000,'calls':[['keyUp','KeyA']]},{'at':3200,'shot':'dance_typing'},
-                     {'at':3300,'calls':[['music',False,0]]},{'at':4500,'shot':'hp_off'}]},
+                     {'at':3300,'calls':[['music',False,0]]},{'at':3550,'shot':'hp_spread'},{'at':3950,'shot':'hp_fade'},{'at':4500,'shot':'hp_off'}]},
 }
 IDS=['studio','wood','gamer','kids','aviator','hifi','premium','vintage','dj','winter','walkman']
 st=[{'at':50,'calls':[['music',True,0.3]]}]
