@@ -47,6 +47,8 @@ const STRIKE: f64 = STRIKE_UP + STRIKE_DOWN;
 /// music: level from which it counts as loud; sway tempo in ms per beat (108 bpm)
 const LOUD: f32 = 0.5;
 const BEAT_MS: f32 = 556.0;
+/// seconds to put the headphones on or take them off
+const PHONES_S: f32 = 0.9;
 
 fn v3(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -119,7 +121,7 @@ struct St {
     blink_at: f64, blink_until: f64, gaze_x: f32, gaze_y: f32, pointer: Option<Vec2>, pointer_at: f64, phase: f32,
     mouse_down: bool, wig_x: f32, wig_z: f32, last_wheel: f64, wheel_at: f64, wheel_dir: f32, pet: bool, pet_until: f64,
     tail_down: f32, pupil: f32, thump: f32, chips: Vec<Chip>, ear_at: f64, act: Option<&'static str>, act_forced: bool, act_at: f64, act_until: f64, next_act: f64,
-    music: bool, music_level: f32, hp: f32, dance: f32, sway_ph: f32,
+    music: bool, music_level: f32, hp: f32, ph: f32, dance: f32, sway_ph: f32,
 }
 
 /// Random number generator (Math.random). In test mode it is the same LCG that gets injected into the browser.
@@ -191,6 +193,8 @@ pub struct Cat {
     tongue: NodeId,
     phones: NodeId,
     phone_models: HashMap<String, NodeId>,
+    /// every headphone material (they fade when put on and taken off)
+    phone_mats: Vec<MatId>,
     tail_geo: usize,
     tail_node: NodeId,
     tail_k: f32,
@@ -560,7 +564,7 @@ impl Cat {
         let mut cat = Cat {
             sc, m, cam: Camera { pos: v3(0.0, 5.0, 10.2), target: v3(-0.1, 1.25, 0.45), fov: 23.0 * zoom, aspect: 1.0 },
             zoom, sleep_ms, keys, key_of, typed: HashMap::new(), paws, st, rng: Rng(seed),
-            shear, body_group, head_anchor, head, ears, eyes, tongue, phones, phone_models: HashMap::new(), tail_geo, tail_node, tail_k: -1.0, tail_curve,
+            shear, body_group, head_anchor, head, ears, eyes, tongue, phones, phone_models: HashMap::new(), phone_mats: Vec::new(), tail_geo, tail_node, tail_k: -1.0, tail_curve,
             mouse, m_btn_l, m_wheel, rim_extra: 0.03, coat: coats::coats().remove(0), tex_dirty: true,
             outline_on: false, outline_color: hex("#22231f"), outline_width: 1.0,
             hearts: vec![], next_heart: 0.0, zzz_since: None, virt_key: None, overlays: vec![], w: 300.0, h: 312.0,
@@ -919,7 +923,9 @@ impl Cat {
         let Some(c) = list.iter().find(|p| p["id"].as_str() == Some(id)).or(list.first()) else { return };
         let id = c["id"].as_str().unwrap_or("").to_string();
         if !self.phone_models.contains_key(&id) {
+            let m0 = self.sc.mats.len();
             let n = phone_models::build(&mut self.sc, self.phones, c);
+            self.phone_mats.extend(m0..self.sc.mats.len());
             self.phone_models.insert(id.clone(), n);
         }
         for (k, &n) in &self.phone_models {
@@ -995,12 +1001,22 @@ impl Cat {
         let swing = self.st.sway_ph.sin();
         let sway = swing * groove;
         let bob = swing.abs().powi(3) * groove;
+        // taking them off: the cups spread apart, then the headphones lift a little and fade (putting on = the reverse)
+        self.st.ph = (self.st.ph + (if self.st.music { dt } else { -dt }) / PHONES_S).clamp(0.0, 1.0);
         {
-            let e = smooth(0.0, 1.0, self.st.hp);
+            let q = 1.0 - self.st.ph;
+            let out3 = |x: f32| 1.0 - (1.0 - x).powi(3);
+            let io3 = |x: f32| if x < 0.5 { 4.0 * x.powi(3) } else { 1.0 - (2.0 - 2.0 * x).powi(3) / 2.0 };
+            let spread = out3((q / 0.45).clamp(0.0, 1.0));
+            let lift = io3(((q - 0.3) / 0.7).clamp(0.0, 1.0));
+            let a = 1.0 - ((q - 0.55) / 0.45).clamp(0.0, 1.0);
             let n = &mut self.sc.nodes[self.phones];
-            n.visible = self.st.hp > 0.02;
-            n.pos = v3(0.0, (1.0 - e) * 0.9, (1.0 - e) * -0.1);
-            n.scale = Vec3::splat(lerp(1.12, 1.0, e));
+            n.visible = self.st.ph > 0.01;
+            n.pos = v3(0.0, lift * 0.25, 0.0);
+            n.scale = v3(1.0 + spread * 0.28, 1.0 + spread * 0.06, 1.0 + spread * 0.1);
+            for &m in &self.phone_mats {
+                self.sc.mats[m].opacity = a;
+            }
         }
 
         // mouse wiggle
@@ -1314,7 +1330,7 @@ impl Cat {
 
         // frame rate: active = every frame; idle = 30; sleeping = 10
         let busy = recent_typing || t - self.st.last_mouse < 2200.0 || t - self.st.last_input < 1500.0 || petting || forced
-            || self.st.dance > 0.01 || (self.st.hp > 0.002 && self.st.hp < 0.998)
+            || self.st.dance > 0.01 || (self.st.hp > 0.002 && self.st.hp < 0.998) || (self.st.ph > 0.0 && self.st.ph < 1.0)
             || !self.st.down.is_empty() || !self.st.chips.is_empty() || !self.hearts.is_empty();
         if busy { 0 } else if sleeping { 10 } else { 30 }
     }

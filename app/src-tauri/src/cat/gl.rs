@@ -14,12 +14,12 @@ out vec3 vColor; out vec2 vUv;
 void main(){ vColor = aColor; vUv = aUv; gl_Position = uMvp * vec4(aPos, 1.0); }"#;
 const MESH_FS: &str = r#"
 in vec3 vColor; in vec2 vUv;
-uniform vec3 uColor; uniform float uUseMap; uniform sampler2D uMap; uniform float uOpacity;
+uniform vec3 uColor; uniform float uUseMap; uniform sampler2D uMap; uniform float uOpacity; uniform float uAlpha;
 out vec4 frag;
 void main(){
   vec3 c = uColor * vColor;
   if (uUseMap > 0.5) c *= texture(uMap, vUv).rgb;
-  frag = vec4(c, 1.0) * uOpacity;
+  frag = vec4(c * uAlpha, uAlpha) * uOpacity;
 }"#;
 const QUAD_VS: &str = r#"
 in vec2 aPos; out vec2 v;
@@ -112,7 +112,7 @@ impl Gl {
     pub fn new(gl: glow::Context, es: bool) -> Self {
         let header = if es { "#version 300 es\nprecision highp float;\n" } else { "#version 330 core\n" };
         unsafe {
-            let mesh = compile(&gl, header, MESH_VS, MESH_FS, &["uMvp", "uColor", "uUseMap", "uMap", "uOpacity"], &["aPos", "aColor", "aUv"]);
+            let mesh = compile(&gl, header, MESH_VS, MESH_FS, &["uMvp", "uColor", "uUseMap", "uMap", "uOpacity", "uAlpha"], &["aPos", "aColor", "aUv"]);
             let outline = compile(&gl, header, QUAD_VS, OUTLINE_FS, &["uRect", "uMap", "uPx", "uRim", "uOpacity"], &["aPos"]);
             let sprite = compile(&gl, header, QUAD_VS, SPRITE_FS, &["uRect", "uMap", "uOpacity"], &["aPos"]);
             let vao = gl.create_vertex_array().unwrap();
@@ -272,7 +272,7 @@ impl Gl {
         let gl = &self.gl;
         let vp = cat.cam.view_proj();
         let sc = &cat.sc;
-        let mut list: Vec<(i32, f32, usize)> = sc
+        let list: Vec<(i32, f32, usize)> = sc
             .meshes
             .iter()
             .enumerate()
@@ -282,16 +282,27 @@ impl Gl {
                 (m.order, z, i)
             })
             .collect();
-        // same as three.js for opaque objects: by renderOrder, then front to back
+        // same as three.js: opaque objects by renderOrder, then front to back; transparent ones after them, back to front
+        let see_through = |i: usize| sc.mats[sc.meshes[i].mat].opacity < 0.999;
+        let (mut list, mut glass): (Vec<_>, Vec<_>) = list.into_iter().partition(|x| !see_through(x.2));
         list.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)));
+        glass.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)));
+        let first_glass = list.len();
+        list.extend(glass);
         gl.use_program(Some(self.mesh.p));
         let u = &self.mesh.u;
         gl.uniform_1_f32(u.get("uOpacity"), opacity);
         gl.uniform_1_i32(u.get("uMap"), 0);
         gl.active_texture(glow::TEXTURE0);
-        for (_, _, mi) in list {
+        for (k, (_, _, mi)) in list.into_iter().enumerate() {
             let m = &sc.meshes[mi];
             let mat = &sc.mats[m.mat];
+            if k == first_glass {
+                // premultiplied output: the same result as three.js NormalBlending (SRC_ALPHA, ONE_MINUS_SRC_ALPHA; ONE, ONE_MINUS_SRC_ALPHA)
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            }
+            gl.uniform_1_f32(u.get("uAlpha"), mat.opacity.min(1.0));
             let mvp = vp * sc.nodes[m.node].world;
             gl.uniform_matrix_4_f32_slice(u.get("uMvp"), false, &mvp.to_cols_array());
             gl.uniform_3_f32(u.get("uColor"), mat.color.x, mat.color.y, mat.color.z);
@@ -328,6 +339,7 @@ impl Gl {
             gl.draw_elements(glow::TRIANGLES, g.count, glow::UNSIGNED_INT, 0);
         }
         gl.bind_vertex_array(None);
+        gl.disable(glow::BLEND);
         gl.disable(glow::POLYGON_OFFSET_FILL);
         gl.disable(glow::CULL_FACE);
     }
