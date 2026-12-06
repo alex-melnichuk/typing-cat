@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Murchyk</title>
+<style>
+  :root{--bg:#fff6dc;--card:#fff;--ink:#2e2723;--muted:#8a7d72;--line:#eadfce;--accent:#e2763a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{padding:18px 18px 28px;max-width:560px;margin:0 auto}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+  h1{font-size:20px;margin:0}
+  h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  select,button{font:inherit;color:var(--ink)}
+  select{padding:5px 8px;border-radius:8px;border:1.5px solid var(--line);background:#fff}
+  .coats{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px 4px 5px;cursor:pointer;font-size:13px}
+  .chip.on{border-color:var(--accent);box-shadow:0 0 0 2px rgba(226,118,58,.2)}
+  .sw{width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
+  .row{display:flex;align-items:center;gap:10px;margin:8px 0;flex-wrap:wrap}
+  .row label{display:flex;align-items:center;gap:6px}
+  .slider{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;margin:10px 0}
+  .slider input{width:100%;grid-column:1}
+  .slider .val{font-variant-numeric:tabular-nums;color:var(--muted);min-width:44px;text-align:right}
+  .slider .lbl{grid-column:1/3}
+  .hint{color:var(--muted);font-size:12.5px;margin:2px 0 0 26px}
+  .check{display:flex;align-items:flex-start;gap:8px;margin:10px 0;cursor:pointer}
+  .check input{margin-top:2px}
+  input[type=color]{width:34px;height:24px;border:none;padding:0;background:none;cursor:pointer}
+  input[type=range]{accent-color:var(--accent)}
+  input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:16px;height:16px}
+  .buttons{display:flex;flex-wrap:wrap;gap:8px}
+  .btn{padding:6px 12px;border-radius:10px;border:1.5px solid var(--line);background:#fff;cursor:pointer}
+  .btn:hover{border-color:var(--accent)}
+  .btn.quit{color:#b23b2a}
+  .note{font-size:12.5px;color:var(--muted);margin:10px 2px 0}
+  .note.warn{color:#9a5a1a}
+  .dim{opacity:.45;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 data-t="title"></h1>
+    <label class="row" style="margin:0"><span data-t="language"></span> <select id="language"></select></label>
+  </header>
+
+  <section>
+    <h2 data-t="look"></h2>
+    <div class="coats" id="coats"></div>
+    <div class="row" id="customRow">
+      <label><span data-t="fur"></span> <input type="color" id="cFur"></label>
+      <label><span data-t="patch"></span> <input type="color" id="cPatch"></label>
+      <label><span data-t="eye"></span> <input type="color" id="cEye"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="outline"><span data-t="outline"></span></label>
+    <div class="row" id="outlineRow" style="margin-left:26px">
+      <label><span data-t="outlineColor"></span> <input type="color" id="outlineColor"></label>
+      <label><span data-t="outlineWidth"></span> <input type="range" id="outlineWidth" min="0.5" max="4" step="0.25"></label>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-t="size"></h2>
+    <div class="slider"><input type="range" id="scale" min="20" max="300" step="5"><span class="val" id="scaleVal"></span><span class="hint lbl" style="margin:0" data-t="sizeHint"></span></div>
+  </section>
+
+  <section>
+    <h2 data-t="opacity"></h2>
+    <div class="slider"><span class="lbl" data-t="opacityIdle"></span><input type="range" id="opacity" min="10" max="100" step="5"><span class="val" id="opacityVal"></span></div>
+    <div class="slider"><span class="lbl" data-t="opacityHover"></span><input type="range" id="hoverOpacity" min="5" max="100" step="5"><span class="val" id="hoverOpacityVal"></span><span class="hint lbl" style="margin:0" data-t="opacityHoverHint"></span></div>
+  </section>
+
+  <section>
+    <h2 data-t="behavior"></h2>
+    <label class="check"><input type="checkbox" id="clickThrough"><span data-t="clickThrough"></span></label>
+    <p class="hint" data-t="clickThroughHint"></p>
+    <div style="margin-top:12px"><b data-t="layer"></b></div>
+    <label class="check"><input type="radio" name="layer" value="top"><span data-t="layerTop"></span></label>
+    <label class="check"><input type="radio" name="layer" value="desktop"><span data-t="layerDesktop"></span></label>
+    <label class="check"><input type="checkbox" id="avoidFullscreen"><span data-t="avoidFullscreen"></span></label>
+    <label class="check"><input type="checkbox" id="autostart"><span data-t="autostart"></span></label>
+  </section>
+
+  <section>
+    <h2 data-t="actions"></h2>
+    <div class="buttons">
+      <button class="btn" id="resetPos" data-t="resetPos"></button>
+      <button class="btn" id="sleep" data-t="sleep"></button>
+      <button class="btn" id="lick" data-t="lick"></button>
+      <button class="btn quit" id="quit" data-t="quit"></button>
+    </div>
+    <p class="note" data-t="dragHint"></p>
+    <p class="note" id="inputNote"></p>
+    <button class="btn" id="grantInput" style="display:none;margin-top:6px"></button>
+    <p class="note" id="shellNote" style="display:none"></p>
+    <button class="btn" id="shellInstall" style="display:none;margin-top:6px"></button>
+  </section>
+</div>
+
+<script src="i18n.js"></script>
+<script>
+(() => {
+'use strict';
+const T = window.__TAURI__, invoke = T.core.invoke, listen = T.event.listen;
+const $ = (id) => document.getElementById(id);
+// coats: button order and colors match cat-engine.js
+const COATS = [
+  ['tuxedo','linear-gradient(135deg,#151515 55%,#f8f6ef 55%)'], ['orange','linear-gradient(135deg,#e9973f 55%,#fbe8c9 55%)'],
+  ['tabby','linear-gradient(135deg,#a08a6c 55%,#4f4232 55%)'], ['calico','conic-gradient(#f8f6ef 0 40%,#e9973f 0 70%,#1d1c1a 0)'],
+  ['siamese','linear-gradient(135deg,#e2d6c0 55%,#2e2521 55%)'], ['flame-point','linear-gradient(135deg,#f1e6d4 55%,#d98a4a 55%)'],
+  ['black-gold','linear-gradient(135deg,#101010 55%,#e2a83a 55%)'], ['white','linear-gradient(135deg,#f8f6ef 55%,#e6e1d3 55%)'],
+  ['blue','linear-gradient(135deg,#8090a0 55%,#6b7a89 55%)'], ['gray-white','linear-gradient(135deg,#77808b 55%,#f8f6ef 55%)'],
+  ['orange-white','linear-gradient(135deg,#e9973f 55%,#fbf3e4 55%)'], ['tortie','linear-gradient(135deg,#24201d 55%,#c8692c 55%)'],
+  ['mottled','conic-gradient(#1c1a19 0 50%,#c8733a 0 75%,#d9ae7a 0)'], ['cream','linear-gradient(135deg,#f2dcb3 55%,#faf0dc 55%)'],
+  ['silver','linear-gradient(135deg,#d6dadd 55%,#9aa3aa 55%)'], ['custom', null],
+];
+let S = null, backend = 'none', shell = 'unsupported';
+const isMac = /Mac/.test(navigator.platform), isLinux = /Linux/.test(navigator.platform);
+const tr = () => I18N[S && I18N[S.language] ? S.language : 'en'];
+const set = (patch) => invoke('set_settings', { patch }).then(render);
+
+function render(s){
+  if (s) S = s;
+  const t = tr();
+  document.documentElement.lang = S.language;
+  document.title = t.title;
+  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t[el.dataset.t]; });
+  // language
+  const lang = $('language');
+  if (!lang.options.length) for (const [k, name] of Object.entries(I18N.languages)) lang.add(new Option(name, k));
+  lang.value = S.language;
+  // coat
+  const coats = $('coats'); coats.innerHTML = '';
+  for (const [id, sw] of COATS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip' + (S.coat === id ? ' on' : '');
+    const bg = sw || `linear-gradient(135deg,${S.custom.fur} 55%,${S.custom.patch} 55%)`;
+    b.innerHTML = `<span class="sw" style="background:${bg}"></span>`;
+    b.append(t.coats[id]);
+    b.onclick = () => set({ coat:id });
+    coats.appendChild(b);
+  }
+  $('customRow').style.display = S.coat === 'custom' ? '' : 'none';
+  $('cFur').value = S.custom.fur; $('cPatch').value = S.custom.patch; $('cEye').value = S.custom.eye;
+  $('outline').checked = S.outline;
+  $('outlineRow').classList.toggle('dim', !S.outline);
+  $('outlineColor').value = S.outlineColor; $('outlineWidth').value = S.outlineWidth;
+  // size and opacity
+  $('scale').value = Math.round(S.scale * 100); $('scaleVal').textContent = Math.round(S.scale * 100) + '%';
+  $('opacity').value = Math.round(S.opacity * 100); $('opacityVal').textContent = Math.round(S.opacity * 100) + '%';
+  $('hoverOpacity').value = Math.round(S.hoverOpacity * 100); $('hoverOpacityVal').textContent = Math.round(S.hoverOpacity * 100) + '%';
+  // behavior
+  $('clickThrough').checked = S.clickThrough;
+  document.querySelectorAll('input[name=layer]').forEach(r => { r.checked = r.value === S.layer; });
+  $('avoidFullscreen').checked = S.avoidFullscreen;
+  $('autostart').checked = S.autostart;
+  // whether the cat can see key presses in other apps
+  const note = $('inputNote');
+  note.textContent = backend === 'evdev' ? t.inputEvdev : backend === 'rdev' ? (isLinux ? t.inputRdevLinux : isMac ? t.inputRdevMac : '') : t.inputNone;
+  note.classList.toggle('warn', backend === 'none' || (backend === 'rdev' && (isLinux || isMac)));
+  const grant = $('grantInput');
+  grant.style.display = isLinux && backend !== 'evdev' ? '' : 'none';
+  grant.textContent = t.inputGrant;
+  // GNOME extension: precise cursor and fullscreen-window detection on Wayland
+  const sn = $('shellNote'), sb = $('shellInstall');
+  sn.style.display = shell === 'unsupported' ? 'none' : '';
+  sn.textContent = shell === 'active' ? t.shellActive : shell === 'installed' ? t.shellRelogin : t.shellHelp;
+  sn.classList.toggle('warn', shell !== 'active');
+  sb.style.display = shell === 'missing' ? '' : 'none';
+  sb.textContent = t.shellInstall;
+}
+
+$('language').onchange = e => set({ language:e.target.value });
+['cFur', 'cPatch', 'cEye'].forEach((id, i) => $(id).addEventListener('input', e => set({ custom:{ [['fur', 'patch', 'eye'][i]]:e.target.value } })));
+$('outline').onchange = e => set({ outline:e.target.checked });
+$('outlineColor').addEventListener('input', e => set({ outlineColor:e.target.value }));
+$('outlineWidth').addEventListener('input', e => set({ outlineWidth:+e.target.value }));
+$('scale').addEventListener('input', e => set({ scale:e.target.value / 100 }));
+$('opacity').addEventListener('input', e => set({ opacity:e.target.value / 100 }));
+$('hoverOpacity').addEventListener('input', e => set({ hoverOpacity:e.target.value / 100 }));
+$('clickThrough').onchange = e => set({ clickThrough:e.target.checked });
+document.querySelectorAll('input[name=layer]').forEach(r => r.onchange = () => set({ layer:r.value }));
+$('avoidFullscreen').onchange = e => set({ avoidFullscreen:e.target.checked });
+$('autostart').onchange = e => set({ autostart:e.target.checked });
+$('resetPos').onclick = () => invoke('reset_position');
+$('sleep').onclick = () => invoke('cat_action', { action:'sleep' });
+$('lick').onclick = () => invoke('cat_action', { action:'lick' });
+$('quit').onclick = () => invoke('quit_app');
+$('shellInstall').onclick = () => invoke('install_shell_helper')
+  .then(() => invoke('shell_helper_status')).then(st => { shell = st; render(); })
+  .catch(() => { $('shellNote').textContent = tr().shellFailed; });
+$('grantInput').onclick = () => {
+  const t = tr();
+  invoke('grant_input_access').then(() => { $('inputNote').textContent = t.inputGranted; $('grantInput').style.display = 'none'; })
+    .catch(() => { $('inputNote').textContent = t.inputGrantFailed; });
+};
+
+listen('settings', e => render(e.payload));
+Promise.all([invoke('get_settings'), invoke('input_backend'), invoke('shell_helper_status')]).then(([s, b, sh]) => { backend = b; shell = sh; render(s); });
+})();
+</script>
+</body>
+</html>

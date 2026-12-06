@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Murchyk — a cat that types along with you</title>
+<style>
+  :root{--bg:#fff6dc;--ink:#2e2723;--muted:#8a7d72;--accent:#e2763a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{max-width:640px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:28px;margin:0 0 4px}
+  p.sub{margin:0 0 18px;color:var(--muted)}
+  .stage{position:relative;background:#fdd677;border-radius:22px;box-shadow:0 10px 30px rgba(60,40,20,.12);overflow:hidden;aspect-ratio:1/1.04;touch-action:none;user-select:none}
+  .stage canvas{display:block;width:100%;height:100%}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;align-items:center}
+  .chip{display:inline-flex;align-items:center;gap:7px;border:1.5px solid #e2d6c6;background:#fff;border-radius:999px;padding:6px 12px 6px 7px;font:inherit;font-size:14px;cursor:pointer;color:var(--ink)}
+  .chip.on{border-color:var(--accent);box-shadow:0 0 0 2px rgba(226,118,58,.2)}
+  .sw{width:20px;height:20px;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
+  .custom{display:none;gap:14px;flex-wrap:wrap;margin-top:12px;align-items:center;font-size:14px;color:var(--muted)}
+  .custom.show{display:flex}
+  .custom label{display:flex;align-items:center;gap:6px}
+  input[type=color]{width:34px;height:26px;border:none;padding:0;background:none;cursor:pointer}
+  button.act{font:inherit;font-size:14px;padding:6px 12px;border-radius:10px;border:1.5px solid #e2d6c6;background:#fff;color:var(--ink);cursor:pointer}
+  .hint{font-size:14px;color:var(--muted);margin-top:14px}
+  .opt{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
+  kbd{background:#fff;border:1px solid #d9cdbd;border-bottom-width:2px;border-radius:5px;padding:0 6px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Murchyk</h1>
+  <p class="sub">Type, and he types. Move the mouse, and he reaches for it. Leave him alone, and he falls asleep.</p>
+
+  <div class="stage" id="stage" aria-label="Animated cat at a keyboard"></div>
+
+  <div class="bar" id="coats"></div>
+  <div class="custom" id="custom">
+    <label>Fur <input type="color" id="cFur"></label>
+    <label>Paws <input type="color" id="cPatch"></label>
+    <label>Eyes <input type="color" id="cEye"></label>
+  </div>
+  <div class="bar">
+    <button class="act" id="sleepBtn" type="button">😴 Put to sleep</button>
+    <label class="opt"><input type="checkbox" id="outlineOn"> Outline</label>
+    <label class="opt" id="outlineOpts">color <input type="color" id="outlineColor" value="#22231f"> width <input type="range" id="outlineWidth" min="0.5" max="4" step="0.25" value="1.5"></label>
+  </div>
+  <p class="hint">Press any keys, for example <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, or click the keys in the picture. Hold the cat's head to pet him.</p>
+</div>
+
+<script src="app/ui/vendor/three.min.js"></script>
+<script src="app/ui/cat-engine.js"></script>
+<script>
+(() => {
+'use strict';
+const stage = document.getElementById('stage');
+const cat = createCat(stage, { sleepMs:25000 });
+const COATS = cat.coats;
+
+/* ---------- Coat picker ---------- */
+const coatsEl = document.getElementById('coats'), customEl = document.getElementById('custom');
+const inputs = { fur:document.getElementById('cFur'), patch:document.getElementById('cPatch'), eye:document.getElementById('cEye') };
+const swatchBg = (c) => c.sw || `linear-gradient(135deg,${c.fur} 55%,${c.patch} 55%)`;
+function renderChips(){
+  const cur = cat.getCoat();
+  coatsEl.innerHTML = '';
+  COATS.forEach(c => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip' + (c === cur ? ' on' : '');
+    b.innerHTML = `<span class="sw" style="background:${swatchBg(c)}"></span>${c.name}`;
+    b.onclick = () => { cat.setCoat(c); renderChips(); syncInputs(); };
+    coatsEl.appendChild(b);
+  });
+  customEl.classList.toggle('show', cur.id === 'custom');
+}
+function syncInputs(){ const c = cat.getCoat(); for (const k in inputs) inputs[k].value = c[k]; }
+for (const k in inputs) inputs[k].addEventListener('input', () => {
+  const c = COATS.find(x => x.id === 'custom'), cur = cat.getCoat();
+  if (cur !== c) { const keep = { id:c.id, name:c.name }; for (const key in c) delete c[key]; Object.assign(c, cur, keep); delete c.sw; }
+  c[k] = inputs[k].value;
+  if (k === 'fur') { const col = new THREE.Color(c.fur); c.line = col.getHSL({}).l < 0.15 ? '#8b8f86' : '#' + col.clone().multiplyScalar(0.6).getHexString(); }
+  cat.setCoat(c); renderChips();
+});
+renderChips(); syncInputs();
+
+/* ---------- Outline ---------- */
+const oOn = document.getElementById('outlineOn'), oColor = document.getElementById('outlineColor'), oWidth = document.getElementById('outlineWidth');
+const syncOutline = () => { cat.setOutline({ on:oOn.checked, color:oColor.value, width:+oWidth.value }); document.getElementById('outlineOpts').style.opacity = oOn.checked ? 1 : 0.4; };
+[oOn, oColor, oWidth].forEach(el => el.addEventListener('input', syncOutline)); syncOutline();
+
+/* ---------- Page input ---------- */
+const isField = (e) => e.target && e.target.closest && e.target.closest('input,select,textarea');
+addEventListener('keydown', e => {
+  if (isField(e)) return;
+  if (e.code === 'Space' && !(e.target.closest && e.target.closest('button'))) e.preventDefault();
+  cat.keyDown(e.code, e.key);
+});
+addEventListener('keyup', e => { cat.keyUp(e.code); if (e.key === 'Meta') cat.releaseAll(); });
+addEventListener('blur', () => cat.releaseAll());
+let lastPtr = null;
+addEventListener('pointermove', e => {
+  const r = stage.getBoundingClientRect();
+  cat.pointer((e.clientX - r.left) / r.width * 2 - 1, (e.clientY - r.top) / r.height * 2 - 1);
+  if (e.pointerType === 'touch') return;
+  if (lastPtr) cat.mouseMoved(e.clientX - lastPtr.x, e.clientY - lastPtr.y);
+  lastPtr = { x:e.clientX, y:e.clientY };
+});
+document.addEventListener('pointerout', e => { if (!e.relatedTarget) cat.pointer(null); });
+addEventListener('pointerdown', e => {
+  if (e.target.closest && e.target.closest('button,input,select,label,a')) return;
+  if (stage.contains(e.target)) {
+    if (cat.hitTest(e) === 'head') { cat.pet(true); return; }
+    if (cat.pressAt(e)) return;
+  }
+  if (e.button === 0) cat.mouseButton(true);
+});
+addEventListener('pointerup', () => { cat.releaseVirtual(); cat.pet(false); cat.mouseButton(false); });
+addEventListener('pointercancel', () => cat.releaseAll());
+addEventListener('wheel', e => cat.wheel(e.deltaY), { passive:true });
+document.getElementById('sleepBtn').onclick = () => cat.sleep();
+})();
+</script>
+</body>
+</html>

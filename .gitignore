@@ -1,0 +1,36 @@
+# Rust / Tauri build output
+target/
+app/src-tauri/gen/schemas/
+
+# release builds and installers
+app/dist/
+*.dmg
+*.deb
+*.rpm
+*.AppImage
+*.msi
+*.exe
+*.zip
+
+# old copies and backup archives
+old/
+.backup/
+*.tar.gz
+
+# secrets and local settings
+.env
+.env.*
+*.pem
+*.key
+*.p12
+
+# editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Node (for comparison tools, if added)
+node_modules/

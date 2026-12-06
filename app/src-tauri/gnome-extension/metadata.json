@@ -1,0 +1,7 @@
+{
+  "uuid": "murchyk-pointer@murchyk.ua",
+  "name": "Murchyk helper",
+  "description": "Lets the Murchyk desktop cat see the mouse pointer and full-screen windows on Wayland.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1
+}

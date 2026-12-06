@@ -1,0 +1,50 @@
+[package]
+name = "murchyk"
+version = "0.1.0"
+description = "A desktop cat that types along with you"
+edition = "2021"
+
+[lib]
+name = "murchyk_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+glutin = "0.32"
+glutin-winit = "0.5"
+glow = "0.18.0"
+raw-window-handle = "0.6"
+tiny-skia = "0.12.0"
+fontdue = "0.9.5"
+glam = "0.34.3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rdev = "0.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.12"
+x11rb = { version = "0.13", features = ["xkb"] }
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

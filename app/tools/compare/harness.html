@@ -1,0 +1,38 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;width:300px;height:312px;overflow:hidden}#stage{position:relative;width:300px;height:312px}#stage canvas{display:block;width:100%;height:100%}</style>
+</head><body><div id="stage"></div>
+<script src="script.js"></script>
+<script>
+// deterministic time, timers and randomness — same as in the native test harness
+let T = 1000; performance.now = () => T;
+let rafQ = [], timers = [], tid = 1;
+window.requestAnimationFrame = cb => { rafQ.push(cb); return 0; };
+window.setTimeout = (cb, d) => { const id = tid++; timers.push({ id, at: T + ((d || 0) < 200 ? 0 : d), cb }); return id; };
+window.clearTimeout = id => { timers = timers.filter(x => x.id !== id); };
+let S = BigInt(SCRIPT.seed || 1);
+const M64 = (1n << 64n) - 1n;
+Math.random = () => { S = (S * 6364136223846793005n + 1442695040888963407n) & M64; return Number(S >> 11n) / 2 ** 53; };
+document.body.style.background = SCRIPT.bg || 'transparent';
+</script>
+<script src="three.min.js"></script>
+<script src="cat-engine.js"></script>
+<script>
+const shot = new URLSearchParams(location.search).get('shot');
+const cat = createCat(document.getElementById('stage'), { sleepMs: SCRIPT.sleepMs || 25000, zoom: SCRIPT.zoom || 1 });
+const step = SCRIPT.frameMs || 16;
+function tick(){
+  T += step;
+  const due = timers.filter(x => x.at <= T); timers = timers.filter(x => x.at > T); due.forEach(x => x.cb());
+  const q = rafQ; rafQ = []; q.forEach(cb => cb(T));
+}
+outer: for (const st of SCRIPT.steps) {
+  const at = 1000 + (st.at || 0);
+  while (T + step <= at + 1e-9) tick();
+  for (const [n, ...a] of (st.calls || [])) {
+    if (n === 'setCoat') cat.setCoat(a[0]);
+    else if (n === 'pointer') cat.pointer(a[0] ?? null, a[1]);
+    else cat[n](...a);
+  }
+  if (st.shot) { tick(); if (st.shot === shot) break outer; }
+}
+</script></body></html>
