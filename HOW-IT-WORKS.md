@@ -236,6 +236,11 @@ Key codes (Linux input-event-codes, `rdev::Key`, macOS virtual key codes) are tr
 
 Windows and macOS report the typed character themselves.
 
+**macOS: restart the Mac after granting Input Monitoring.** After installing Murchyk and allowing it under
+System Settings → Privacy & Security → Input Monitoring, macOS does not apply the permission to the app
+right away: Murchyk does not start (or starts without seeing any keys) until the computer is restarted.
+Quitting and reopening the app is not enough; reboot once, and from then on it starts normally.
+
 **Input access without logging out again.** On Linux, a new group membership only applies after logging in again. So at startup, if the user is already listed in the `input` group (`/etc/group`) but the app cannot read `/dev/input` yet, it re-executes itself via `sg input`, which grants the group immediately. The "Grant access" button in the settings runs `pkexec gpasswd -a $USER input` (asks for a password) and then restarts the app the same way.
 
 ### 3.5 Cursor: where the cat looks

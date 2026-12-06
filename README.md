@@ -10,6 +10,26 @@ Leave it alone and it falls asleep.
 
 **[▶ Try it in the browser](https://alex-melnichuk.github.io/typing-cat/)**: the web version runs entirely in the page.
 
+## Download
+
+Get the latest build from **[Releases](https://github.com/alex-melnichuk/typing-cat/releases/latest)**:
+
+| OS | File |
+|---|---|
+| Windows | `Murchyk_x.y.z_x64-setup.exe` (or `.msi`) |
+| macOS (Apple Silicon) | `Murchyk_x.y.z_aarch64.dmg` |
+| macOS (Intel) | `Murchyk_x.y.z_x64.dmg` |
+| Linux (Debian / Ubuntu) | `Murchyk_x.y.z_amd64.deb` |
+| Linux (Fedora / openSUSE) | `Murchyk-x.y.z-1.x86_64.rpm` |
+| Linux (any) | `Murchyk_x.y.z_amd64.AppImage` |
+
+The builds are not code-signed yet, so the first launch needs one extra step:
+
+- **Windows**: SmartScreen says "Windows protected your PC". Click **More info → Run anyway**.
+- **macOS**: right-click the app → **Open**, or run `xattr -cr /Applications/Murchyk.app`. Then allow
+  **Input Monitoring** in System Settings → Privacy & Security and **restart the Mac**: the app will not start until you do.
+- **Linux AppImage**: `chmod +x Murchyk_*.AppImage` and run it.
+
 ## Features
 
 - Mirrors your typing in any application, key by key, plus mouse moves, clicks and scrolling
@@ -69,8 +89,8 @@ cargo tauri build
 - **Linux / Wayland (GNOME)**: Wayland does not let apps see global input. Murchyk offers two opt-in helpers in its settings:
   a tiny GNOME Shell extension (cursor position and full-screen detection), and access to input devices
   via the `input` group (keyboard in every app).
-- **macOS**: needs the Input Monitoring permission to see keystrokes in other apps. The build is experimental and
-  has not yet been tested on real hardware.
+- **macOS**: needs the Input Monitoring permission (System Settings → Privacy & Security → Input Monitoring).
+  After granting it, **restart the Mac**: until then the app will not start.
 - **Windows**: built through Tauri like the other platforms.
 
 ## Privacy

@@ -77,7 +77,8 @@ Settings are stored in `settings.json` in:
 The cat receives global keyboard and mouse events. Nothing is recorded or sent anywhere.
 
 - **Windows:** works out of the box.
-- **macOS:** allow **Input Monitoring** for Murchyk in System Settings → Privacy & Security.
+- **macOS:** allow **Input Monitoring** for Murchyk in System Settings → Privacy & Security, then **restart the Mac**.
+  Until the reboot the app will not start: macOS only applies the new permission after a restart.
 - **Linux:** works best through `/dev/input`, which also works on Wayland:
 
   ```sh
